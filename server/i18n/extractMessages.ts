@@ -9,7 +9,9 @@ async function getFiles(dir: string): Promise<string[]> {
       return dirent.isDirectory() ? getFiles(res) : res;
     })
   );
-  return Array.prototype.concat(...files);
+  // Sort so the extracted output does not depend on the readdir order of
+  // the host filesystem (it differs between Linux and Windows runners).
+  return Array.prototype.concat(...files).sort();
 }
 
 async function extractMessages(
