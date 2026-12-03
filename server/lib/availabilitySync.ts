@@ -248,13 +248,10 @@ class AvailabilitySync {
 
       await mediaRepository.save(media);
     } catch (e) {
-      logger.debug(
-        `Failure verifying seasons for [TMDB ID ${media.tmdbId}].`,
-        {
-          errorMessage: e.message,
-          label: 'AvailabilitySync',
-        }
-      );
+      logger.debug(`Failure verifying seasons for [TMDB ID ${media.tmdbId}].`, {
+        errorMessage: e.message,
+        label: 'AvailabilitySync',
+      });
     }
   }
 }

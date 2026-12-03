@@ -21,6 +21,10 @@ import { z } from 'zod';
 
 const authRoutes = Router();
 
+function getUserAvatarUrl(user: User): string {
+  return `/avatarproxy/${user.jellyfinUserId}?v=${user.avatarVersion}`;
+}
+
 export const quickConnectSecret = z.object({
   secret: z
     .string()

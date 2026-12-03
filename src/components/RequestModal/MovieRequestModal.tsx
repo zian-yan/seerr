@@ -114,15 +114,7 @@ const MovieRequestModal = ({
     } finally {
       setIsUpdating(false);
     }
-  }, [
-    data?.id,
-    data?.title,
-    is4k,
-    onComplete,
-    addToast,
-    intl,
-    hasPermission,
-  ]);
+  }, [data?.id, data?.title, is4k, onComplete, addToast, intl, hasPermission]);
 
   const cancelRequest = async () => {
     setIsUpdating(true);

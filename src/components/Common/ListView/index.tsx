@@ -92,9 +92,7 @@ const ListView = ({
                     userScore={title.voteAverage}
                     year={title.releaseDate}
                     mediaType={title.mediaType}
-                    inProgress={
-                      false
-                    }
+                    inProgress={false}
                     canExpand
                   />
                 );
@@ -114,9 +112,7 @@ const ListView = ({
                     userScore={title.voteAverage}
                     year={title.firstAirDate}
                     mediaType={title.mediaType}
-                    inProgress={
-                      false
-                    }
+                    inProgress={false}
                     canExpand
                   />
                 );

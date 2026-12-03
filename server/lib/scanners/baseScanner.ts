@@ -156,7 +156,9 @@ class BaseScanner<T> {
       newMedia.imdbId = imdbId;
       newMedia.status = !is4k ? MediaStatus.AVAILABLE : MediaStatus.UNKNOWN;
       newMedia.status4k =
-        is4k && this.enable4kMovie ? MediaStatus.AVAILABLE : MediaStatus.UNKNOWN;
+        is4k && this.enable4kMovie
+          ? MediaStatus.AVAILABLE
+          : MediaStatus.UNKNOWN;
       newMedia.mediaType = MediaType.MOVIE;
       newMedia.mediaAddedAt = mediaAddedAt ?? new Date();
 
@@ -183,7 +185,6 @@ class BaseScanner<T> {
     {
       mediaAddedAt,
       jellyfinMediaId,
-      is4k = false,
       title = 'Unknown Title',
     }: ProcessOptions = {}
   ): Promise<void> {

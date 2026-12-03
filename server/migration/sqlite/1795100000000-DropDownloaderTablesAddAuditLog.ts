@@ -5,9 +5,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  * (Radarr/Sonarr service links, Plex rating keys, blocklist, issues and
  * override rules) and adds the request operation log.
  */
-export class DropDownloaderTablesAddAuditLog1795100000000
-  implements MigrationInterface
-{
+export class DropDownloaderTablesAddAuditLog1795100000000 implements MigrationInterface {
   name = 'DropDownloaderTablesAddAuditLog1795100000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -70,7 +68,9 @@ export class DropDownloaderTablesAddAuditLog1795100000000
     await queryRunner.query(`DROP TABLE "audit_log"`);
 
     // Columns are restored as nullable so existing rows stay valid.
-    await queryRunner.query(`ALTER TABLE "media" ADD COLUMN "serviceId" integer`);
+    await queryRunner.query(
+      `ALTER TABLE "media" ADD COLUMN "serviceId" integer`
+    );
     await queryRunner.query(
       `ALTER TABLE "media" ADD COLUMN "serviceId4k" integer`
     );
@@ -108,7 +108,9 @@ export class DropDownloaderTablesAddAuditLog1795100000000
     await queryRunner.query(
       `ALTER TABLE "media_request" ADD COLUMN "languageProfileId" integer`
     );
-    await queryRunner.query(`ALTER TABLE "media_request" ADD COLUMN "tags" text`);
+    await queryRunner.query(
+      `ALTER TABLE "media_request" ADD COLUMN "tags" text`
+    );
 
     // The removed feature tables (issue, blocklist, override_rule) are not
     // recreated: those modules no longer exist in the application.

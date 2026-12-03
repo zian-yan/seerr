@@ -1,7 +1,8 @@
 import TheMovieDb from '@server/api/themoviedb';
 import { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
-import AuditLog, { AuditAction } from '@server/entity/AuditLog';
+import type { AuditAction } from '@server/entity/AuditLog';
+import AuditLog from '@server/entity/AuditLog';
 import logger from '@server/logger';
 
 export interface AuditLogEntry {

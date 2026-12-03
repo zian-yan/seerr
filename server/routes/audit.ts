@@ -1,8 +1,9 @@
+import type { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import AuditLog, { AuditAction } from '@server/entity/AuditLog';
 import logger from '@server/logger';
-import type { FindOptionsWhere } from 'typeorm';
 import { Router } from 'express';
+import type { FindOptionsWhere } from 'typeorm';
 
 const auditRoutes = Router();
 
@@ -28,8 +29,8 @@ auditRoutes.get('/', async (req, res, next) => {
       where.requestId = Number(req.query.requestId);
     }
 
-    if (req.query.mediaType) {
-      where.mediaType = req.query.mediaType as AuditLog['mediaType'];
+    if (req.query.mediaType === 'movie' || req.query.mediaType === 'tv') {
+      where.mediaType = req.query.mediaType as MediaType;
     }
 
     const [results, resultCount] = await getRepository(AuditLog).findAndCount({

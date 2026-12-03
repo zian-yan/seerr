@@ -20,7 +20,8 @@ const migrateLibraryScanInterval = (settings: AllSettings): AllSettings => {
     settings.jobs?.['jellyfin-recently-added-scan']?.schedule ===
     PREVIOUS_DEFAULT_SCHEDULE
   ) {
-    settings.jobs['jellyfin-recently-added-scan'].schedule = NEW_DEFAULT_SCHEDULE;
+    settings.jobs['jellyfin-recently-added-scan'].schedule =
+      NEW_DEFAULT_SCHEDULE;
   }
 
   if (!Array.isArray(settings.migrations)) {

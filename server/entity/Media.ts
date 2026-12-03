@@ -1,8 +1,5 @@
-import {
-  MediaRequestStatus,
-  MediaStatus,
-  MediaType,
-} from '@server/constants/media';
+import type { MediaType } from '@server/constants/media';
+import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { getRepository } from '@server/datasource';
 import type { User } from '@server/entity/User';
@@ -223,7 +220,7 @@ class Media {
     }
   }
 
-  public filter(user?: User): Media {
+  public filter(): Media {
     return {
       ...this,
       requests: (this.requests ?? []).map((request) => ({

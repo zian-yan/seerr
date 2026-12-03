@@ -116,9 +116,7 @@ const SettingsAudit = () => {
     <>
       <PageTitle title={intl.formatMessage(messages.auditlog)} />
       <div className="mb-6">
-        <h3 className="heading">
-          {intl.formatMessage(messages.auditlog)}
-        </h3>
+        <h3 className="heading">{intl.formatMessage(messages.auditlog)}</h3>
         <p className="description">
           {intl.formatMessage(messages.auditlogDescription)}
         </p>
@@ -141,7 +139,9 @@ const SettingsAudit = () => {
               onChange={(e) => setAction(e.target.value)}
               className="rounded-md border border-gray-600 bg-gray-800 px-3 py-1.5 text-sm text-white outline-none transition focus:border-indigo-500"
             >
-              <option value="">{intl.formatMessage(messages.allActions)}</option>
+              <option value="">
+                {intl.formatMessage(messages.allActions)}
+              </option>
               {Object.entries(actionStyles).map(([value, style]) => (
                 <option key={value} value={value}>
                   {style.label}

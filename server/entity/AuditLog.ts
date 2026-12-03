@@ -1,11 +1,6 @@
-import { MediaType } from '@server/constants/media';
+import type { MediaType } from '@server/constants/media';
 import { DbAwareColumn } from '@server/utils/DbColumnHelper';
-import {
-  Column,
-  Entity,
-  Index,
-  PrimaryGeneratedColumn,
-} from 'typeorm';
+import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 export enum AuditAction {
   REQUEST_CREATED = 'request.created',

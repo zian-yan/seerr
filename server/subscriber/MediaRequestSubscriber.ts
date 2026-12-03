@@ -455,7 +455,11 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     const entity = event.entity as MediaRequest;
     this.writeAudit(entity, AuditAction.REQUEST_CREATED, 'Request created');
     if (entity.status === MediaRequestStatus.APPROVED) {
-      this.writeAudit(entity, AuditAction.REQUEST_APPROVED, 'Request auto-approved');
+      this.writeAudit(
+        entity,
+        AuditAction.REQUEST_APPROVED,
+        'Request auto-approved'
+      );
     }
   }
 
@@ -506,14 +510,26 @@ export class MediaRequestSubscriber implements EntitySubscriberInterface<MediaRe
     switch (entity.status) {
       case MediaRequestStatus.PENDING:
         if (!previousStatus) {
-          this.writeAudit(entity, AuditAction.REQUEST_CREATED, 'Request created');
+          this.writeAudit(
+            entity,
+            AuditAction.REQUEST_CREATED,
+            'Request created'
+          );
         }
         break;
       case MediaRequestStatus.APPROVED:
-        this.writeAudit(entity, AuditAction.REQUEST_APPROVED, 'Request approved');
+        this.writeAudit(
+          entity,
+          AuditAction.REQUEST_APPROVED,
+          'Request approved'
+        );
         break;
       case MediaRequestStatus.DECLINED:
-        this.writeAudit(entity, AuditAction.REQUEST_DECLINED, 'Request declined');
+        this.writeAudit(
+          entity,
+          AuditAction.REQUEST_DECLINED,
+          'Request declined'
+        );
         break;
       case MediaRequestStatus.COMPLETED:
         this.writeAudit(

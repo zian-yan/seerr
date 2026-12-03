@@ -1,11 +1,6 @@
 import { LRUCache } from 'lru-cache';
 
-export type AvailableCacheIds =
-  | 'tmdb'
-  | 'tmdbscan'
-  | 'rt'
-  | 'github'
-  | 'tvdb';
+export type AvailableCacheIds = 'tmdb' | 'tmdbscan' | 'rt' | 'github' | 'tvdb';
 
 const DEFAULT_TTL = 300;
 

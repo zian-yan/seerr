@@ -7,8 +7,6 @@ import {
   ClockIcon,
   CogIcon,
   EllipsisHorizontalIcon,
-  ExclamationTriangleIcon,
-  EyeSlashIcon,
   FilmIcon,
   SparklesIcon,
   TvIcon,
@@ -17,8 +15,6 @@ import {
 import {
   ClockIcon as FilledClockIcon,
   CogIcon as FilledCogIcon,
-  ExclamationTriangleIcon as FilledExclamationTriangleIcon,
-  EyeSlashIcon as FilledEyeSlashIcon,
   FilmIcon as FilledFilmIcon,
   SparklesIcon as FilledSparklesIcon,
   TvIcon as FilledTvIcon,

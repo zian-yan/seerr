@@ -4,9 +4,7 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
  * Postgres counterpart of the SQLite migration that removes the downloader /
  * indexer integrations and adds the request operation log.
  */
-export class DropDownloaderTablesAddAuditLog1795100000100
-  implements MigrationInterface
-{
+export class DropDownloaderTablesAddAuditLog1795100000100 implements MigrationInterface {
   name = 'DropDownloaderTablesAddAuditLog1795100000100';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
@@ -81,7 +79,9 @@ export class DropDownloaderTablesAddAuditLog1795100000100
     await queryRunner.query(
       `ALTER TABLE "media" ADD "externalServiceSlug4k" character varying`
     );
-    await queryRunner.query(`ALTER TABLE "media" ADD "ratingKey" character varying`);
+    await queryRunner.query(
+      `ALTER TABLE "media" ADD "ratingKey" character varying`
+    );
     await queryRunner.query(
       `ALTER TABLE "media" ADD "ratingKey4k" character varying`
     );

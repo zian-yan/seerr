@@ -1,3 +1,4 @@
+import type { IssueStatus, IssueType } from '@server/constants/issue';
 import type Media from '@server/entity/Media';
 import type { MediaRequest } from '@server/entity/MediaRequest';
 import type { User } from '@server/entity/User';
@@ -11,8 +12,8 @@ import type { Notification } from '..';
  */
 export interface NotificationIssueRef {
   id: number;
-  issueType: number;
-  status: number;
+  issueType: IssueType;
+  status: IssueStatus;
   createdBy: {
     id?: number;
     displayName: string;

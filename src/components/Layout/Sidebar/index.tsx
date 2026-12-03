@@ -7,8 +7,6 @@ import { Transition, TransitionChild } from '@headlessui/react';
 import {
   ClockIcon,
   CogIcon,
-  ExclamationTriangleIcon,
-  EyeSlashIcon,
   FilmIcon,
   SparklesIcon,
   TvIcon,
