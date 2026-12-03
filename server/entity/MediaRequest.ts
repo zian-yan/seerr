@@ -6,6 +6,7 @@ import {
 } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import type { MediaRequestBody } from '@server/interfaces/api/requestInterfaces';
+import { rememberMediaTitle } from '@server/lib/auditLog';
 import notificationManager, { Notification } from '@server/lib/notifications';
 import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
@@ -168,6 +169,13 @@ export class MediaRequest {
       requestBody.mediaType === MediaType.MOVIE
         ? await tmdb.getMovie({ movieId: requestBody.mediaId })
         : await tmdb.getTvShow({ tvId: requestBody.mediaId });
+
+    // Cache the title for audit logging so log writes never hit TMDB again.
+    rememberMediaTitle(
+      requestBody.mediaType,
+      tmdbMedia.id,
+      'title' in tmdbMedia ? tmdbMedia.title : tmdbMedia.name
+    );
 
     let media = await mediaRepository.findOne({
       where: {

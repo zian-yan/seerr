@@ -1,5 +1,4 @@
-import TheMovieDb from '@server/api/themoviedb';
-import { MediaType } from '@server/constants/media';
+import type { MediaType } from '@server/constants/media';
 import { getRepository } from '@server/datasource';
 import type { AuditAction } from '@server/entity/AuditLog';
 import AuditLog from '@server/entity/AuditLog';
@@ -17,48 +16,26 @@ export interface AuditLogEntry {
 
 const titleCache = new Map<string, string>();
 
-/**
- * Resolves a human readable title for the log entry. TMDB responses go through
- * the shared cache tier, so this is cheap and the fallback keeps logging usable
- * when TMDB is unreachable.
- */
-async function resolveTitle(
+const cacheKey = (
   mediaType?: MediaType | null,
   tmdbId?: number | null
-): Promise<string | null> {
-  if (!mediaType || !tmdbId) {
-    return null;
+): string | null => (mediaType && tmdbId ? `${mediaType}-${tmdbId}` : null);
+
+/**
+ * Remembers a media title so audit entries can be displayed with a human
+ * readable name. Titles are captured on the request path, which means writing a
+ * log entry never triggers an extra metadata lookup.
+ */
+export const rememberMediaTitle = (
+  mediaType: MediaType,
+  tmdbId: number,
+  title?: string | null
+): void => {
+  const key = cacheKey(mediaType, tmdbId);
+  if (key && title) {
+    titleCache.set(key, title);
   }
-
-  const cacheKey = `${mediaType}-${tmdbId}`;
-  const cached = titleCache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  try {
-    const tmdb = new TheMovieDb();
-    const result =
-      mediaType === MediaType.MOVIE
-        ? await tmdb.getMovie({ movieId: tmdbId })
-        : await tmdb.getTvShow({ tvId: tmdbId });
-
-    const title = 'title' in result ? result.title : result.name;
-    if (title) {
-      titleCache.set(cacheKey, title);
-      return title;
-    }
-  } catch (e) {
-    logger.debug('Unable to resolve media title for audit log', {
-      label: 'Audit Log',
-      mediaType,
-      tmdbId,
-      errorMessage: e.message,
-    });
-  }
-
-  return null;
-}
+};
 
 /**
  * Writes an operation log entry on the side. Failures are swallowed on purpose:
@@ -67,8 +44,9 @@ async function resolveTitle(
 export const writeAuditLog = (entry: AuditLogEntry): void => {
   void (async () => {
     try {
+      const key = cacheKey(entry.mediaType, entry.tmdbId);
       const title =
-        entry.title ?? (await resolveTitle(entry.mediaType, entry.tmdbId));
+        entry.title ?? (key ? titleCache.get(key) : undefined) ?? null;
 
       await getRepository(AuditLog).insert({
         ...entry,
