@@ -29,6 +29,19 @@ try {
       console.error(
         `i18n messages are out of sync for ${path.basename(path.dirname(path.dirname(targets[i])))}. Please run 'pnpm i18n:extract' and commit the changes.`
       );
+
+      // Point at the first differing line so the failure is actionable.
+      const originalLines = original.split('\n');
+      const extractedLines = extracted.split('\n');
+      for (let line = 0; line < extractedLines.length; line++) {
+        if (originalLines[line] !== extractedLines[line]) {
+          console.error(`  first difference at ${targets[i]}:${line + 1}`);
+          console.error(`    committed:   ${originalLines[line]}`);
+          console.error(`    regenerated: ${extractedLines[line]}`);
+          break;
+        }
+      }
+
       outOfSync = true;
     }
   }
