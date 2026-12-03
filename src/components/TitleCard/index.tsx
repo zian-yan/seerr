@@ -1,5 +1,4 @@
 import Spinner from '@app/assets/spinner.svg';
-import BlocklistModal from '@app/components/BlocklistModal';
 import Button from '@app/components/Common/Button';
 import CachedImage from '@app/components/Common/CachedImage';
 import StatusBadgeMini from '@app/components/Common/StatusBadgeMini';
@@ -9,16 +8,14 @@ import ErrorCard from '@app/components/TitleCard/ErrorCard';
 import Placeholder from '@app/components/TitleCard/Placeholder';
 import { useIsTouch } from '@app/hooks/useIsTouch';
 import useToasts from '@app/hooks/useToasts';
-import { Permission, UserType, useUser } from '@app/hooks/useUser';
+import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
 import { withProperties } from '@app/utils/typeHelpers';
 import { Transition } from '@headlessui/react';
 import {
-  ArrowDownTrayIcon,
-  EyeIcon,
-  EyeSlashIcon,
   MinusCircleIcon,
+  PlusIcon,
   StarIcon,
 } from '@heroicons/react/24/outline';
 import { MediaStatus } from '@server/constants/media';
@@ -78,7 +75,6 @@ const TitleCard = ({
   const { addToast } = useToasts();
   const [toggleWatchlist, setToggleWatchlist] =
     useState<boolean>(!isAddedToWatchlist);
-  const [showBlocklistModal, setShowBlocklistModal] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
   // Just to get the year from the date
@@ -97,11 +93,6 @@ const TitleCard = ({
 
   const requestUpdating = useCallback(
     (status: boolean) => setIsUpdating(status),
-    []
-  );
-
-  const closeBlocklistModal = useCallback(
-    () => setShowBlocklistModal(false),
     []
   );
 
@@ -169,135 +160,6 @@ const TitleCard = ({
     }
   };
 
-  const onClickHideItemBtn = async (): Promise<void> => {
-    setIsUpdating(true);
-    const topNode = cardRef.current;
-
-    if (topNode) {
-      try {
-        if (mediaType === 'collection') {
-          await axios.post(`/api/v1/blocklist/collection/${id}`);
-        } else {
-          await axios.post('/api/v1/blocklist', {
-            tmdbId: id,
-            mediaType,
-            title,
-            user: user?.id,
-          });
-        }
-        addToast(
-          <span>
-            {intl.formatMessage(globalMessages.blocklistSuccess, {
-              title,
-              strong: (msg: React.ReactNode) => <strong>{msg}</strong>,
-            })}
-          </span>,
-          { appearance: 'success', autoDismiss: true }
-        );
-        setCurrentStatus(MediaStatus.BLOCKLISTED);
-        if (mutateParent) {
-          mutateParent();
-        }
-      } catch (e) {
-        if (e?.response?.status === 412) {
-          addToast(
-            <span>
-              {intl.formatMessage(globalMessages.blocklistDuplicateError, {
-                title,
-                strong: (msg: React.ReactNode) => <strong>{msg}</strong>,
-              })}
-            </span>,
-            { appearance: 'info', autoDismiss: true }
-          );
-        } else {
-          addToast(intl.formatMessage(globalMessages.blocklistError), {
-            appearance: 'error',
-            autoDismiss: true,
-          });
-        }
-      }
-
-      setIsUpdating(false);
-      closeBlocklistModal();
-    } else {
-      addToast(intl.formatMessage(globalMessages.blocklistError), {
-        appearance: 'error',
-        autoDismiss: true,
-      });
-    }
-  };
-
-  const onClickShowBlocklistBtn = async (): Promise<void> => {
-    setIsUpdating(true);
-    const topNode = cardRef.current;
-
-    if (topNode) {
-      try {
-        if (mediaType === 'collection') {
-          const res = await axios.delete(`/api/v1/blocklist/collection/${id}`);
-
-          if (res.status === 204) {
-            addToast(
-              <span>
-                {intl.formatMessage(globalMessages.removeFromBlocklistSuccess, {
-                  title,
-                  strong: (msg: React.ReactNode) => <strong>{msg}</strong>,
-                })}
-              </span>,
-              { appearance: 'success', autoDismiss: true }
-            );
-            setCurrentStatus(MediaStatus.UNKNOWN);
-            if (mutateParent) {
-              mutateParent();
-            }
-          } else {
-            addToast(intl.formatMessage(globalMessages.blocklistError), {
-              appearance: 'error',
-              autoDismiss: true,
-            });
-          }
-        } else {
-          const res = await axios.delete(
-            `/api/v1/blocklist/${id}?mediaType=${mediaType}`
-          );
-
-          if (res.status === 204) {
-            addToast(
-              <span>
-                {intl.formatMessage(globalMessages.removeFromBlocklistSuccess, {
-                  title,
-                  strong: (msg: React.ReactNode) => <strong>{msg}</strong>,
-                })}
-              </span>,
-              { appearance: 'success', autoDismiss: true }
-            );
-            setCurrentStatus(MediaStatus.UNKNOWN);
-            if (mutateParent) {
-              mutateParent();
-            }
-          } else {
-            addToast(intl.formatMessage(globalMessages.blocklistError), {
-              appearance: 'error',
-              autoDismiss: true,
-            });
-          }
-        }
-      } catch {
-        addToast(intl.formatMessage(globalMessages.blocklistError), {
-          appearance: 'error',
-          autoDismiss: true,
-        });
-      }
-    } else {
-      addToast(intl.formatMessage(globalMessages.blocklistError), {
-        appearance: 'error',
-        autoDismiss: true,
-      });
-    }
-
-    setIsUpdating(false);
-  };
-
   const closeModal = useCallback(() => setShowRequestModal(false), []);
 
   const showRequestButton = hasPermission(
@@ -309,10 +171,6 @@ const TitleCard = ({
     ],
     { type: 'or' }
   );
-
-  const showHideButton = hasPermission([Permission.MANAGE_BLOCKLIST], {
-    type: 'or',
-  });
 
   return (
     <div
@@ -333,20 +191,6 @@ const TitleCard = ({
         onComplete={requestComplete}
         onUpdating={requestUpdating}
         onCancel={closeModal}
-      />
-      <BlocklistModal
-        tmdbId={id}
-        type={
-          mediaType === 'movie'
-            ? 'movie'
-            : mediaType === 'collection'
-              ? 'collection'
-              : 'tv'
-        }
-        show={showBlocklistModal}
-        onCancel={closeBlocklistModal}
-        onComplete={onClickHideItemBtn}
-        isUpdating={isUpdating}
       />
       <div
         className={`relative transform-gpu cursor-default overflow-hidden rounded-xl bg-gray-800 bg-cover outline-none ring-1 transition duration-300 ${
@@ -401,9 +245,9 @@ const TitleCard = ({
                     : intl.formatMessage(globalMessages.tvshow)}
               </div>
             </div>
-            {showDetail && currentStatus !== MediaStatus.BLOCKLISTED && (
+            {showDetail && (
               <div className="flex flex-col gap-1">
-                {user?.userType !== UserType.PLEX &&
+                {!!user &&
                   (toggleWatchlist ? (
                     <Button
                       buttonType={'ghost'}
@@ -422,40 +266,8 @@ const TitleCard = ({
                       <MinusCircleIcon className={'h-3'} />
                     </Button>
                   ))}
-                {showHideButton &&
-                  currentStatus !== MediaStatus.PROCESSING &&
-                  currentStatus !== MediaStatus.AVAILABLE &&
-                  currentStatus !== MediaStatus.PARTIALLY_AVAILABLE &&
-                  currentStatus !== MediaStatus.PENDING && (
-                    <Button
-                      buttonType={'ghost'}
-                      className="z-40"
-                      buttonSize={'sm'}
-                      onClick={() => setShowBlocklistModal(true)}
-                    >
-                      <EyeSlashIcon className={'h-3'} />
-                    </Button>
-                  )}
               </div>
             )}
-            {showDetail &&
-              showHideButton &&
-              currentStatus == MediaStatus.BLOCKLISTED && (
-                <Tooltip
-                  content={intl.formatMessage(
-                    globalMessages.removefromBlocklist
-                  )}
-                >
-                  <Button
-                    buttonType={'ghost'}
-                    className="z-40"
-                    buttonSize={'sm'}
-                    onClick={() => onClickShowBlocklistBtn()}
-                  >
-                    <EyeIcon className={'h-3'} />
-                  </Button>
-                </Tooltip>
-              )}
             {currentStatus && currentStatus !== MediaStatus.UNKNOWN && (
               <div className="flex flex-col items-center gap-1">
                 <div className="pointer-events-none z-40 flex">
@@ -570,7 +382,7 @@ const TitleCard = ({
                       }}
                       className="h-7 w-full"
                     >
-                      <ArrowDownTrayIcon />
+                      <PlusIcon />
                       <span>{intl.formatMessage(globalMessages.request)}</span>
                     </Button>
                   )}

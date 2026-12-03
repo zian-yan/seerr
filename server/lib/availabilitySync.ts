@@ -1,500 +1,95 @@
-import type { JellyfinLibraryItem } from '@server/api/jellyfin';
 import JellyfinAPI from '@server/api/jellyfin';
-import type { PlexMetadata } from '@server/api/plexapi';
-import PlexAPI from '@server/api/plexapi';
-import RadarrAPI, { type RadarrMovie } from '@server/api/servarr/radarr';
-import type { SonarrSeason, SonarrSeries } from '@server/api/servarr/sonarr';
-import SonarrAPI from '@server/api/servarr/sonarr';
-import TheMovieDb from '@server/api/themoviedb';
-import type {
-  TmdbTvDetails,
-  TmdbTvScanDetails,
-} from '@server/api/themoviedb/interfaces';
-import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
+import { MediaStatus } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
-import MediaRequest from '@server/entity/MediaRequest';
-import type Season from '@server/entity/Season';
 import { User } from '@server/entity/User';
-import type { RadarrSettings, SonarrSettings } from '@server/lib/settings';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { getHostname } from '@server/utils/getHostname';
 
+/**
+ * Reconciles local availability with the Emby/Jellyfin library.
+ *
+ * The library scanner promotes media to AVAILABLE when items appear; this job
+ * is the opposite direction - it demotes media that has been removed from the
+ * library server-side. Both directions are needed so "available" always means
+ * "currently in the library".
+ */
 class AvailabilitySync {
   public running = false;
-  private plexClient: PlexAPI;
-  private plexSeasonsCache: Record<string, PlexMetadata[]>;
-  private plexEpisodeExistsCache: Record<
-    string,
-    { exists: boolean; verified: boolean }
-  >;
-  private plexMetadataCache: Record<string, PlexMetadata | undefined>;
-  private plexRatingKeyProbeCache: Record<
-    string,
-    'exists' | 'missing' | 'error'
-  >;
 
   private jellyfinClient: JellyfinAPI;
-  private jellyfinSeasonsCache: Record<string, JellyfinLibraryItem[]>;
-  private jellyfinEpisodeExistsCache: Record<string, boolean>;
-
-  private sonarrSeasonsCache: Record<string, SonarrSeason[]>;
-  private radarrServers: RadarrSettings[];
-  private sonarrServers: SonarrSettings[];
-  private enable4kMovie: boolean;
-  private enable4kShow: boolean;
-
-  readonly tmdb = new TheMovieDb();
+  private episodesCache: Record<string, number> = {};
 
   async run() {
     const settings = getSettings();
-    const mediaServerType = getSettings().main.mediaServerType;
+    const mediaServerType = settings.main.mediaServerType;
     this.running = true;
-    this.plexSeasonsCache = {};
-    this.plexEpisodeExistsCache = {};
-    this.plexMetadataCache = {};
-    this.plexRatingKeyProbeCache = {};
-    this.jellyfinSeasonsCache = {};
-    this.jellyfinEpisodeExistsCache = {};
-    this.sonarrSeasonsCache = {};
-    this.radarrServers = settings.radarr;
-    this.sonarrServers = settings.sonarr;
-    this.enable4kMovie = this.radarrServers.some((server) => server.is4k);
-    this.enable4kShow = this.sonarrServers.some((server) => server.is4k);
+    this.episodesCache = {};
 
     try {
-      logger.info(`Starting availability sync...`, {
-        label: 'AvailabilitySync',
-      });
-      const pageSize = 50;
+      if (
+        mediaServerType !== MediaServerType.JELLYFIN &&
+        mediaServerType !== MediaServerType.EMBY
+      ) {
+        logger.debug('No Emby/Jellyfin server configured. Sync skipped.', {
+          label: 'AvailabilitySync',
+        });
+        return;
+      }
 
       const userRepository = getRepository(User);
+      const admin = await userRepository.findOne({
+        where: { id: 1 },
+        select: ['id', 'jellyfinUserId', 'jellyfinDeviceId'],
+        order: { id: 'ASC' },
+      });
 
-      // If it is plex admin is selected using plexToken if jellyfin admin is selected using jellyfinUserID
-
-      let admin = null;
-
-      if (mediaServerType === MediaServerType.PLEX) {
-        admin = await userRepository.findOne({
-          select: { id: true, plexToken: true },
-          where: { id: 1 },
+      if (!admin) {
+        logger.warn('No admin configured. Availability sync skipped.', {
+          label: 'AvailabilitySync',
         });
-      } else if (
-        mediaServerType === MediaServerType.JELLYFIN ||
-        mediaServerType === MediaServerType.EMBY
-      ) {
-        admin = await userRepository.findOne({
-          where: { id: 1 },
-          select: ['id', 'jellyfinUserId', 'jellyfinDeviceId'],
-          order: { id: 'ASC' },
-        });
+        return;
       }
 
-      switch (mediaServerType) {
-        case MediaServerType.PLEX:
-          if (admin && admin.plexToken) {
-            this.plexClient = new PlexAPI({ plexToken: admin.plexToken });
-          } else {
-            logger.error('Plex admin is not configured.');
-          }
-          break;
-        case MediaServerType.JELLYFIN:
-        case MediaServerType.EMBY:
-          if (admin) {
-            this.jellyfinClient = new JellyfinAPI(
-              getHostname(),
-              settings.jellyfin.apiKey,
-              admin.jellyfinDeviceId
-            );
+      const hostname = getHostname();
+      this.jellyfinClient = new JellyfinAPI(
+        hostname,
+        settings.jellyfin.apiKey,
+        admin.jellyfinDeviceId ?? ''
+      );
+      this.jellyfinClient.setUserId(admin.jellyfinUserId ?? '');
 
-            this.jellyfinClient.setUserId(admin.jellyfinUserId ?? '');
-
-            try {
-              await this.jellyfinClient.getSystemInfo();
-            } catch (e) {
-              logger.error('Sync interrupted.', {
-                label: 'AvailabilitySync',
-                status: e.statusCode,
-                error: e.name,
-                errorMessage: e.errorCode,
-              });
-
-              this.running = false;
-              return;
-            }
-          } else {
-            logger.error('Jellyfin admin is not configured.');
-
-            this.running = false;
-            return;
-          }
-          break;
-        default:
-          logger.error('An admin is not configured.');
-
-          this.running = false;
-          return;
+      try {
+        await this.jellyfinClient.getSystemInfo();
+      } catch (e) {
+        logger.error('Availability sync interrupted: server unreachable.', {
+          label: 'AvailabilitySync',
+          errorMessage: e.message,
+        });
+        return;
       }
 
-      for await (const media of this.loadAvailableMediaPaginated(pageSize)) {
+      logger.info('Starting availability sync...', {
+        label: 'AvailabilitySync',
+      });
+
+      for await (const media of this.loadAvailableMediaPaginated(50)) {
         if (!this.running) {
           throw new Error('Job aborted');
         }
 
-        // Check plex, radarr, and sonarr for that specific media and
-        // if unavailable, then we change the status accordingly.
-        // If a non-4k or 4k version exists in at least one of the instances, we will only update that specific version
-        if (media.mediaType === 'movie') {
-          let movieExists = false;
-          let movieExists4k = false;
-
-          // if (mediaServerType === MediaServerType.PLEX) {
-          //   await this.mediaExistsInPlex(media, false);
-          // } else if (
-          //   mediaServerType === MediaServerType.JELLYFIN ||
-          //   mediaServerType === MediaServerType.EMBY
-          // ) {
-          //   await this.mediaExistsInJellyfin(media, false);
-          // }
-
-          const existsInRadarr = await this.mediaExistsInRadarr(media, false);
-          const existsInRadarr4k = await this.mediaExistsInRadarr(media, true);
-
-          // plex
-          if (mediaServerType === MediaServerType.PLEX) {
-            let existsInPlex = false;
-            let existsInPlex4k = false;
-
-            if (this.mediaHasAvailableTier(media, false)) {
-              ({ existsInPlex } = await this.mediaExistsInPlex(media, false));
-            }
-            if (this.mediaHasAvailableTier(media, true)) {
-              ({ existsInPlex: existsInPlex4k } = await this.mediaExistsInPlex(
-                media,
-                true
-              ));
-            }
-
-            if (existsInPlex || existsInRadarr) {
-              movieExists = true;
-              logger.debug(
-                `The non-4K movie [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-
-            if (existsInPlex4k || existsInRadarr4k) {
-              movieExists4k = true;
-              logger.debug(
-                `The 4K movie [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-          }
-
-          //jellyfin
-          if (
-            mediaServerType === MediaServerType.JELLYFIN ||
-            mediaServerType === MediaServerType.EMBY
-          ) {
-            const { existsInJellyfin } = await this.mediaExistsInJellyfin(
-              media,
-              false
-            );
-            const { existsInJellyfin: existsInJellyfin4k } =
-              await this.mediaExistsInJellyfin(media, true);
-
-            if (existsInJellyfin || existsInRadarr) {
-              movieExists = true;
-              logger.debug(
-                `The non-4K movie [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-
-            if (existsInJellyfin4k || existsInRadarr4k) {
-              movieExists4k = true;
-              logger.debug(
-                `The 4K movie [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-          }
-
-          if (!movieExists && media.status === MediaStatus.AVAILABLE) {
-            await this.mediaUpdater(media, false, mediaServerType);
-          }
-
-          if (!movieExists4k && media.status4k === MediaStatus.AVAILABLE) {
-            await this.mediaUpdater(media, true, mediaServerType);
-          }
-        }
-
-        // If both versions still exist in plex, we still need
-        // to check through sonarr to verify season availability
-        if (media.mediaType === 'tv') {
-          let showExists = false;
-          let showExists4k = false;
-
-          //plex
-          let existsInPlex = false;
-          let existsInPlex4k = false;
-          let plexSeasonsMap: Map<number, boolean> = new Map();
-          let plexSeasonsMap4k: Map<number, boolean> = new Map();
-
-          if (mediaServerType === MediaServerType.PLEX) {
-            if (this.mediaHasAvailableTier(media, false)) {
-              ({ existsInPlex, seasonsMap: plexSeasonsMap = new Map() } =
-                await this.mediaExistsInPlex(media, false));
-            }
-            if (this.mediaHasAvailableTier(media, true)) {
-              ({
-                existsInPlex: existsInPlex4k,
-                seasonsMap: plexSeasonsMap4k = new Map(),
-              } = await this.mediaExistsInPlex(media, true));
-            }
-          }
-
-          //jellyfin
-          const {
-            existsInJellyfin,
-            seasonsMap: jellyfinSeasonsMap = new Map(),
-          } = await this.mediaExistsInJellyfin(media, false);
-          const {
-            existsInJellyfin: existsInJellyfin4k,
-            seasonsMap: jellyfinSeasonsMap4k = new Map(),
-          } = await this.mediaExistsInJellyfin(media, true);
-
-          const { existsInSonarr, seasonsMap: sonarrSeasonsMap } =
-            await this.mediaExistsInSonarr(media, false);
-          const {
-            existsInSonarr: existsInSonarr4k,
-            seasonsMap: sonarrSeasonsMap4k,
-          } = await this.mediaExistsInSonarr(media, true);
-
-          //plex
-          if (mediaServerType === MediaServerType.PLEX) {
-            if (existsInPlex || existsInSonarr) {
-              showExists = true;
-              logger.debug(
-                `The non-4K show [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-          }
-
-          if (mediaServerType === MediaServerType.PLEX) {
-            if (existsInPlex4k || existsInSonarr4k) {
-              showExists4k = true;
-              logger.debug(
-                `The 4K show [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-          }
-
-          //jellyfin
-          if (
-            mediaServerType === MediaServerType.JELLYFIN ||
-            mediaServerType === MediaServerType.EMBY
-          ) {
-            if (existsInJellyfin || existsInSonarr) {
-              showExists = true;
-              logger.debug(
-                `The non-4K show [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-          }
-
-          if (
-            mediaServerType === MediaServerType.JELLYFIN ||
-            mediaServerType === MediaServerType.EMBY
-          ) {
-            if (existsInJellyfin4k || existsInSonarr4k) {
-              showExists4k = true;
-              logger.debug(
-                `The 4K show [TMDB ID ${media.tmdbId}] still exists. Preventing removal.`,
-                {
-                  label: 'AvailabilitySync',
-                }
-              );
-            }
-          }
-
-          // Here we will create a final map that will cross compare
-          // with plex and sonarr. Filtered seasons will go through
-          // each season and assume the season does not exist. If Plex or
-          // Sonarr finds that season, we will change the final seasons value
-          // to true.
-          const filteredSeasonsMap: Map<number, boolean> = new Map();
-          media.seasons
-            .filter(
-              (season) =>
-                season.status === MediaStatus.AVAILABLE ||
-                season.status === MediaStatus.PARTIALLY_AVAILABLE
-            )
-            .forEach((season) =>
-              filteredSeasonsMap.set(season.seasonNumber, false)
-            );
-
-          const filteredSeasonsMap4k: Map<number, boolean> = new Map();
-          media.seasons
-            .filter(
-              (season) =>
-                season.status4k === MediaStatus.AVAILABLE ||
-                season.status4k === MediaStatus.PARTIALLY_AVAILABLE
-            )
-            .forEach((season) =>
-              filteredSeasonsMap4k.set(season.seasonNumber, false)
-            );
-
-          let finalSeasons: Map<number, boolean>;
-          let finalSeasons4k: Map<number, boolean>;
-
-          if (mediaServerType === MediaServerType.PLEX) {
-            finalSeasons = new Map([
-              ...filteredSeasonsMap,
-              ...plexSeasonsMap,
-              ...sonarrSeasonsMap,
-            ]);
-            finalSeasons4k = new Map([
-              ...filteredSeasonsMap4k,
-              ...plexSeasonsMap4k,
-              ...sonarrSeasonsMap4k,
-            ]);
-          } else {
-            // Jellyfin/Emby
-            finalSeasons = new Map([
-              ...filteredSeasonsMap,
-              ...jellyfinSeasonsMap,
-              ...sonarrSeasonsMap,
-            ]);
-            finalSeasons4k = new Map([
-              ...filteredSeasonsMap4k,
-              ...jellyfinSeasonsMap4k,
-              ...sonarrSeasonsMap4k,
-            ]);
-          }
-
-          // We need to fetch from TMDB to get the episode count for each season
-          let tvShow: TmdbTvScanDetails | TmdbTvDetails | undefined;
-          try {
-            if (media.tmdbId) {
-              tvShow = await this.tmdb.getTvShowForScan({
-                tvId: Number(media.tmdbId),
-              });
-            } else if (media.tvdbId) {
-              tvShow = await this.tmdb.getShowByTvdbIdForScan({
-                tvdbId: Number(media.tvdbId),
-              });
-            }
-          } catch (e) {
-            logger.debug(
-              `Failed to fetch TMDB data for show [TMDB ID ${media.tmdbId}]. Skipping season enrichment.`,
-              { label: 'AvailabilitySync', errorMessage: e.message }
-            );
-          }
-
-          if (tvShow) {
-            // fill the finalSeasons and finalSeasons4k maps with false for missing seasons
-            media.seasons.forEach((season) => {
-              // Specials don't count towards availability (baseScanner skips them too)
-              // TODO: doesn't respect enableSpecialEpisodes; needs a shared predicate with baseScanner.ts
-              if (season.seasonNumber === 0) {
-                return;
-              }
-              if (
-                !finalSeasons.has(season.seasonNumber) &&
-                tvShow.seasons.find(
-                  (s) => s.season_number === season.seasonNumber
-                )?.episode_count
-              ) {
-                finalSeasons.set(season.seasonNumber, false);
-              }
-              if (
-                !finalSeasons4k.has(season.seasonNumber) &&
-                tvShow.seasons.find(
-                  (s) => s.season_number === season.seasonNumber
-                )?.episode_count
-              ) {
-                finalSeasons4k.set(season.seasonNumber, false);
-              }
-            });
-          }
-
-          if (
-            !showExists &&
-            (media.status === MediaStatus.AVAILABLE ||
-              media.status === MediaStatus.PARTIALLY_AVAILABLE ||
-              media.seasons.some(
-                (season) => season.status === MediaStatus.AVAILABLE
-              ) ||
-              media.seasons.some(
-                (season) => season.status === MediaStatus.PARTIALLY_AVAILABLE
-              ))
-          ) {
-            await this.mediaUpdater(media, false, mediaServerType);
-          }
-
-          if (
-            !showExists4k &&
-            (media.status4k === MediaStatus.AVAILABLE ||
-              media.status4k === MediaStatus.PARTIALLY_AVAILABLE ||
-              media.seasons.some(
-                (season) => season.status4k === MediaStatus.AVAILABLE
-              ) ||
-              media.seasons.some(
-                (season) => season.status4k === MediaStatus.PARTIALLY_AVAILABLE
-              ))
-          ) {
-            await this.mediaUpdater(media, true, mediaServerType);
-          }
-
-          // TODO: Figure out how to run seasonUpdater for each season
-
-          if ([...finalSeasons.values()].includes(false)) {
-            await this.seasonUpdater(
-              media,
-              finalSeasons,
-              false,
-              mediaServerType
-            );
-          }
-
-          if ([...finalSeasons4k.values()].includes(false)) {
-            await this.seasonUpdater(
-              media,
-              finalSeasons4k,
-              true,
-              mediaServerType
-            );
-          }
-        }
+        await this.syncMedia(media, false);
+        await this.syncMedia(media, true);
       }
-    } catch (ex) {
+    } catch (e) {
       logger.error('Failed to complete availability sync.', {
-        errorMessage: ex.message,
+        errorMessage: e.message,
         label: 'AvailabilitySync',
       });
     } finally {
-      logger.info(`Availability sync complete.`, {
+      logger.info('Availability sync complete.', {
         label: 'AvailabilitySync',
       });
       this.running = false;
@@ -531,840 +126,136 @@ class AvailabilitySync {
     } while (mediaPage.length > 0);
   }
 
-  private async mediaUpdater(
-    media: Media,
-    is4k: boolean,
-    mediaServerType: MediaServerType
-  ): Promise<void> {
-    const mediaRepository = getRepository(Media);
+  private async itemExists(id?: string | null): Promise<boolean> {
+    if (!id) {
+      return false;
+    }
 
     try {
-      // Check if an approved request for this version is still in flight
-      // to see if we need to keep the external metadata
-      let isMediaProcessing = false;
-
-      const requestRepository = getRepository(MediaRequest);
-
-      const request = await requestRepository
-        .createQueryBuilder('request')
-        .leftJoinAndSelect('request.media', 'media')
-        .where('(media.id = :id)', {
-          id: media.id,
-        })
-        .andWhere(
-          '(request.is4k = :is4k AND request.status = :requestStatus)',
-          {
-            requestStatus: MediaRequestStatus.APPROVED,
-            is4k: is4k,
-          }
-        )
-        .getOne();
-
-      if (request) {
-        isMediaProcessing = true;
-      }
-
-      // Set the non-4K or 4K media to deleted
-      // and change related columns to null if media
-      // is not processing
-      media[is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
-      media[is4k ? 'serviceId4k' : 'serviceId'] = isMediaProcessing
-        ? media[is4k ? 'serviceId4k' : 'serviceId']
-        : null;
-      media[is4k ? 'externalServiceId4k' : 'externalServiceId'] =
-        isMediaProcessing
-          ? media[is4k ? 'externalServiceId4k' : 'externalServiceId']
-          : null;
-      media[is4k ? 'externalServiceSlug4k' : 'externalServiceSlug'] =
-        isMediaProcessing
-          ? media[is4k ? 'externalServiceSlug4k' : 'externalServiceSlug']
-          : null;
-      if (mediaServerType === MediaServerType.PLEX) {
-        media[is4k ? 'ratingKey4k' : 'ratingKey'] = isMediaProcessing
-          ? media[is4k ? 'ratingKey4k' : 'ratingKey']
-          : null;
-      } else if (
-        mediaServerType === MediaServerType.JELLYFIN ||
-        mediaServerType === MediaServerType.EMBY
-      ) {
-        media[is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId'] =
-          isMediaProcessing
-            ? media[is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId']
-            : null;
-      }
-      logger.debug(
-        `The ${is4k ? '4K' : 'non-4K'} ${
-          media.mediaType === 'movie' ? 'movie' : 'show'
-        } [TMDB ID ${media.tmdbId}] was not found in any ${
-          media.mediaType === 'movie' ? 'Radarr' : 'Sonarr'
-        } and ${
-          mediaServerType === MediaServerType.PLEX
-            ? 'plex'
-            : mediaServerType === MediaServerType.JELLYFIN
-              ? 'jellyfin'
-              : 'emby'
-        } instance. Status will be changed to deleted.`,
-        { label: 'AvailabilitySync' }
-      );
-
-      await mediaRepository.save(media);
-    } catch (ex) {
-      logger.debug(
-        `Failure updating the ${is4k ? '4K' : 'non-4K'} ${
-          media.mediaType === 'tv' ? 'show' : 'movie'
-        } [TMDB ID ${media.tmdbId}].`,
-        {
-          errorMessage: ex.message,
-          label: 'AvailabilitySync',
-        }
-      );
+      const item = await this.jellyfinClient.getItemData(id);
+      return !!item?.Id;
+    } catch (e) {
+      // Do not demote media just because the server hiccuped.
+      logger.debug('Unable to verify library item, keeping status.', {
+        label: 'AvailabilitySync',
+        itemId: id,
+        errorMessage: e.message,
+      });
+      return true;
     }
   }
 
-  private async seasonUpdater(
-    media: Media,
-    seasons: Map<number, boolean>,
-    is4k: boolean,
-    mediaServerType: MediaServerType
-  ): Promise<void> {
-    const mediaRepository = getRepository(Media);
-
-    // Filter out only the values that are false
-    // (media that should be deleted)
-    const seasonsPendingRemoval = new Map(
-      // Disabled linter as only the value is needed from the filter
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      [...seasons].filter(([_, exists]) => !exists)
-    );
-    // Retrieve the season keys to pass into our log
-    const seasonKeys = [...seasonsPendingRemoval.keys()];
-    // Specials can still be marked DELETED below, but shouldn't demote the show
-    const nonSpecialSeasonKeys = seasonKeys.filter((key) => key !== 0);
+  private async seasonEpisodeCount(
+    seriesId: string,
+    seasonId: string
+  ): Promise<number> {
+    const cacheKey = `${seriesId}-${seasonId}`;
+    if (cacheKey in this.episodesCache) {
+      return this.episodesCache[cacheKey];
+    }
 
     try {
-      for (const mediaSeason of media.seasons) {
-        if (
-          seasonsPendingRemoval.has(mediaSeason.seasonNumber) &&
-          (mediaSeason[is4k ? 'status4k' : 'status'] ===
-            MediaStatus.AVAILABLE ||
-            mediaSeason[is4k ? 'status4k' : 'status'] ===
-              MediaStatus.PARTIALLY_AVAILABLE)
-        ) {
-          mediaSeason[is4k ? 'status4k' : 'status'] = MediaStatus.DELETED;
-        }
-      }
-
-      if (
-        nonSpecialSeasonKeys.length > 0 &&
-        media[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE
-      ) {
-        media[is4k ? 'status4k' : 'status'] = MediaStatus.PARTIALLY_AVAILABLE;
-        logger.debug(
-          `Marking the ${
-            is4k ? '4K' : 'non-4K'
-          } show [TMDB ID ${media.tmdbId}] as PARTIALLY_AVAILABLE because season(s) [${nonSpecialSeasonKeys}] was not found in any ${
-            media.mediaType === 'tv' ? 'Sonarr' : 'Radarr'
-          } and ${
-            mediaServerType === MediaServerType.PLEX
-              ? 'plex'
-              : mediaServerType === MediaServerType.JELLYFIN
-                ? 'jellyfin'
-                : 'emby'
-          } instance.`,
-          { label: 'AvailabilitySync' }
-        );
-      }
-
-      media.lastSeasonChange = new Date();
-      await mediaRepository.save(media);
-    } catch (ex) {
-      logger.debug(
-        `Failure updating the ${
-          is4k ? '4K' : 'non-4K'
-        } season(s) [${seasonKeys}], TMDB ID ${media.tmdbId}.`,
-        {
-          errorMessage: ex.message,
-          label: 'AvailabilitySync',
-        }
+      const episodes = await this.jellyfinClient.getEpisodes(
+        seriesId,
+        seasonId
       );
+      this.episodesCache[cacheKey] = episodes.length;
+      return episodes.length;
+    } catch {
+      // Assume it still exists when the API errors out.
+      this.episodesCache[cacheKey] = 1;
+      return 1;
     }
   }
 
-  private async mediaExistsInRadarr(
-    media: Media,
-    is4k: boolean
-  ): Promise<boolean> {
-    let existsInRadarr = false;
+  private async syncMedia(media: Media, is4k: boolean): Promise<void> {
+    const mediaRepository = getRepository(Media);
+    const statusKey = is4k ? 'status4k' : 'status';
+    const idKey = is4k ? 'jellyfinMediaId4k' : 'jellyfinMediaId';
 
-    const hasSameServerInBothModes = this.radarrServers.some((a) =>
-      this.radarrServers.some(
-        (b) =>
-          a.is4k !== b.is4k && a.hostname === b.hostname && a.port === b.port
-      )
-    );
-
-    // Check for availability in all of the available radarr servers
-    // If any find the media, we will assume the media exists
-    for (const server of this.radarrServers.filter(
-      (server) => server.is4k === is4k
-    )) {
-      const radarrAPI = new RadarrAPI({
-        apiKey: server.apiKey,
-        url: RadarrAPI.buildUrl(server, '/api/v3'),
-      });
-
-      try {
-        let radarr: RadarrMovie | undefined;
-
-        if (media.externalServiceId && !is4k) {
-          radarr = await radarrAPI.getMovie({
-            id: media.externalServiceId,
-          });
-        }
-
-        if (media.externalServiceId4k && is4k) {
-          radarr = await radarrAPI.getMovie({
-            id: media.externalServiceId4k,
-          });
-        }
-
-        if (radarr && radarr.tmdbId !== media.tmdbId) {
-          continue;
-        }
-
-        if (radarr && radarr.hasFile) {
-          const resolution =
-            radarr?.movieFile?.mediaInfo?.resolution?.split('x');
-          const is4kMovie =
-            resolution?.length === 2 && Number(resolution[0]) >= 2000;
-
-          if (hasSameServerInBothModes && resolution?.length === 2) {
-            // Same server in both modes then use resolution to distinguish
-            existsInRadarr = is4k ? is4kMovie : !is4kMovie;
-          } else {
-            // One server type and if file exists, count it
-            existsInRadarr = true;
-          }
-        }
-      } catch (ex) {
-        if (!ex.message.includes('404')) {
-          existsInRadarr = true;
-          logger.debug(
-            `Failure retrieving the ${is4k ? '4K' : 'non-4K'} movie [TMDB ID ${
-              media.tmdbId
-            }] from Radarr.`,
-            {
-              errorMessage: ex.message,
-              label: 'AvailabilitySync',
-            }
-          );
-        }
-      }
-
-      if (existsInRadarr) break;
-    }
-
-    return existsInRadarr;
-  }
-
-  private async mediaExistsInSonarr(
-    media: Media,
-    is4k: boolean
-  ): Promise<{ existsInSonarr: boolean; seasonsMap: Map<number, boolean> }> {
-    let existsInSonarr = false;
-    let preventSeasonSearch = false;
-
-    // Check for availability in all of the available sonarr servers
-    // If any find the media, we will assume the media exists
-    for (const server of this.sonarrServers.filter((server) => {
-      return server.is4k === is4k;
-    })) {
-      const sonarrAPI = new SonarrAPI({
-        apiKey: server.apiKey,
-        url: SonarrAPI.buildUrl(server, '/api/v3'),
-      });
-
-      try {
-        let sonarr: SonarrSeries | undefined;
-
-        if (media.externalServiceId && !is4k) {
-          sonarr = await sonarrAPI.getSeriesById(media.externalServiceId);
-        }
-
-        if (media.externalServiceId4k && is4k) {
-          sonarr = await sonarrAPI.getSeriesById(media.externalServiceId4k);
-        }
-
-        if (sonarr && media.tvdbId != null && sonarr.tvdbId !== media.tvdbId) {
-          continue;
-        }
-
-        if (sonarr) {
-          const externalServiceId = is4k
-            ? media.externalServiceId4k
-            : media.externalServiceId;
-          this.sonarrSeasonsCache[`${server.id}-${externalServiceId}`] =
-            sonarr.seasons;
-
-          if (sonarr.statistics.episodeFileCount > 0) {
-            existsInSonarr = true;
-          }
-        }
-      } catch (ex) {
-        if (!ex.message.includes('404')) {
-          existsInSonarr = true;
-          preventSeasonSearch = true;
-          logger.debug(
-            `Failure retrieving the ${is4k ? '4K' : 'non-4K'} show [TMDB ID ${
-              media.tmdbId
-            }] from Sonarr.`,
-            {
-              errorMessage: ex.message,
-              label: 'AvailabilitySync',
-            }
-          );
-        }
-      }
-    }
-
-    // Here we check each season for availability
-    // If the API returns an error other than a 404,
-    // we will have to prevent the season check from happening
-    const seasonsMap: Map<number, boolean> = new Map();
-
-    if (!preventSeasonSearch) {
-      const filteredSeasons = media.seasons.filter(
-        (season) =>
-          season[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE ||
-          season[is4k ? 'status4k' : 'status'] ===
-            MediaStatus.PARTIALLY_AVAILABLE
-      );
-
-      for (const season of filteredSeasons) {
-        const seasonExists = await this.seasonExistsInSonarr(
-          media,
-          season,
-          is4k
-        );
-
-        if (seasonExists) {
-          seasonsMap.set(season.seasonNumber, true);
-        }
-      }
-    }
-
-    return { existsInSonarr, seasonsMap };
-  }
-
-  private async seasonExistsInSonarr(
-    media: Media,
-    season: Season,
-    is4k: boolean
-  ): Promise<boolean> {
-    let seasonExists = false;
-
-    // Check each sonarr instance to see if the media still exists
-    // If found, we will assume the media exists and prevent removal
-    // We can use the cache we built when we fetched the series with mediaExistsInSonarr
-    for (const server of this.sonarrServers.filter(
-      (server) => server.is4k === is4k
-    )) {
-      let sonarrSeasons: SonarrSeason[] | undefined;
-
-      if (media.externalServiceId && !is4k) {
-        sonarrSeasons =
-          this.sonarrSeasonsCache[`${server.id}-${media.externalServiceId}`];
-      }
-
-      if (media.externalServiceId4k && is4k) {
-        sonarrSeasons =
-          this.sonarrSeasonsCache[`${server.id}-${media.externalServiceId4k}`];
-      }
-
-      const seasonIsAvailable = sonarrSeasons?.find(
-        ({ seasonNumber, statistics }) =>
-          season.seasonNumber === seasonNumber &&
-          statistics?.episodeFileCount &&
-          statistics?.episodeFileCount > 0
-      );
-
-      if (seasonIsAvailable && sonarrSeasons) {
-        seasonExists = true;
-      }
-    }
-
-    return seasonExists;
-  }
-
-  // Plex
-  private isPlexNotFound(ex: unknown): boolean {
-    return (ex as { response?: { status?: number } })?.response?.status === 404;
-  }
-
-  private async dropStoredPlexRatingKey(
-    media: Media,
-    ratingKey: string
-  ): Promise<void> {
-    const keys = media.getPlexRatingKeys();
-    if (!keys.includes(ratingKey)) {
+    if (
+      media[statusKey] !== MediaStatus.AVAILABLE &&
+      media[statusKey] !== MediaStatus.PARTIALLY_AVAILABLE
+    ) {
       return;
     }
 
-    media.plexRatingKeys = keys.filter((stored) => stored !== ratingKey);
-    await getRepository(Media).save(media);
-  }
-
-  private mediaHasAvailableTier(media: Media, is4k: boolean): boolean {
-    if (media.mediaType === 'movie') {
-      return media[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE;
+    const libraryId = media[idKey];
+    if (!libraryId) {
+      return;
     }
 
-    return (
-      media[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE ||
-      media[is4k ? 'status4k' : 'status'] === MediaStatus.PARTIALLY_AVAILABLE ||
-      media.seasons.some(
-        (season) =>
-          season[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE ||
-          season[is4k ? 'status4k' : 'status'] ===
-            MediaStatus.PARTIALLY_AVAILABLE
-      )
-    );
-  }
+    const exists = await this.itemExists(libraryId);
 
-  private async probePlexRatingKey(
-    media: Media,
-    ratingKey: string
-  ): Promise<'exists' | 'missing' | 'error'> {
-    if (ratingKey in this.plexRatingKeyProbeCache) {
-      return this.plexRatingKeyProbeCache[ratingKey];
+    if (!exists) {
+      media[statusKey] = MediaStatus.DELETED;
+      media[idKey] = null;
+      await mediaRepository.save(media);
+      logger.info(
+        `The ${is4k ? '4K ' : ''}${
+          media.mediaType === 'movie' ? 'movie' : 'show'
+        } [TMDB ID ${media.tmdbId}] is no longer in the library. Marked as deleted.`,
+        { label: 'AvailabilitySync' }
+      );
+      return;
+    }
+
+    if (media.mediaType !== 'tv') {
+      return;
     }
 
     try {
-      const plexMedia = await this.plexClient?.getMetadata(ratingKey);
-      // Empty successful Metadata responses are unverified — only HTTP 404
-      // confirms the rating key is missing.
-      if (!plexMedia) {
-        this.plexRatingKeyProbeCache[ratingKey] = 'error';
-        return 'error';
+      const seasons = await this.jellyfinClient.getSeasons(libraryId);
+      let availableSeasons = 0;
+
+      for (const season of media.seasons) {
+        if (season[statusKey] !== MediaStatus.AVAILABLE) {
+          continue;
+        }
+
+        const librarySeason = seasons.find(
+          (s) => Number(s.IndexNumber) === season.seasonNumber
+        );
+
+        if (!librarySeason) {
+          season[statusKey] = MediaStatus.DELETED;
+          continue;
+        }
+
+        const episodeCount = await this.seasonEpisodeCount(
+          libraryId,
+          librarySeason.Id
+        );
+
+        if (episodeCount === 0) {
+          season[statusKey] = MediaStatus.DELETED;
+        } else {
+          availableSeasons += 1;
+        }
       }
 
-      this.plexMetadataCache[ratingKey] = plexMedia;
-
-      if (media.mediaType === 'tv') {
-        this.plexSeasonsCache[ratingKey] =
-          (await this.plexClient?.getChildrenMetadata(ratingKey)) ?? [];
+      if (availableSeasons === 0) {
+        media[statusKey] = MediaStatus.DELETED;
+      } else if (
+        media.seasons.some(
+          (season) =>
+            season.seasonNumber !== 0 &&
+            season[statusKey] !== MediaStatus.AVAILABLE
+        )
+      ) {
+        media[statusKey] = MediaStatus.PARTIALLY_AVAILABLE;
       }
 
-      this.plexRatingKeyProbeCache[ratingKey] = 'exists';
-      return 'exists';
-    } catch (ex) {
-      if (this.isPlexNotFound(ex)) {
-        this.plexRatingKeyProbeCache[ratingKey] = 'missing';
-        this.plexSeasonsCache[ratingKey] = [];
-        return 'missing';
-      }
-
+      await mediaRepository.save(media);
+    } catch (e) {
       logger.debug(
-        `Failure retrieving Plex metadata for rating key ${ratingKey} [TMDB ID ${media.tmdbId}].`,
+        `Failure verifying seasons for [TMDB ID ${media.tmdbId}].`,
         {
-          errorMessage: ex instanceof Error ? ex.message : String(ex),
+          errorMessage: e.message,
           label: 'AvailabilitySync',
         }
       );
-      this.plexRatingKeyProbeCache[ratingKey] = 'error';
-      return 'error';
     }
-  }
-
-  private async tvKeyHasTieredEpisodes(
-    ratingKey: string,
-    is4k: boolean
-  ): Promise<{
-    hasTier: boolean;
-    verified: boolean;
-  }> {
-    const cachedSeasons = this.plexSeasonsCache[ratingKey];
-    if (!cachedSeasons?.length) {
-      return { hasTier: false, verified: false };
-    }
-
-    let hasTier = false;
-    let verified = true;
-
-    for (const season of cachedSeasons) {
-      const cacheKey = `${is4k ? '4k' : 'std'}-${season.ratingKey}`;
-      const otherCacheKey = `${is4k ? 'std' : '4k'}-${season.ratingKey}`;
-
-      if (cacheKey in this.plexEpisodeExistsCache) {
-        const cached = this.plexEpisodeExistsCache[cacheKey];
-        if (!cached.verified) {
-          verified = false;
-        }
-        if (cached.exists) {
-          hasTier = true;
-          break;
-        }
-        continue;
-      }
-
-      try {
-        const episodes =
-          (await this.plexClient?.getChildrenMetadata(season.ratingKey)) ?? [];
-        const episodeVerified =
-          episodes.length === 0 ||
-          episodes.every((episode) => episode.Media?.length);
-        if (!episodeVerified) {
-          verified = false;
-        }
-        const episodeVersions = episodes.flatMap(
-          (episode) => episode.Media ?? []
-        );
-        const seasonHasTier = this.seasonHasTieredEpisodes(
-          episodeVersions,
-          is4k
-        );
-        this.plexEpisodeExistsCache[cacheKey] = {
-          exists: seasonHasTier,
-          verified: episodeVerified,
-        };
-        if (!(otherCacheKey in this.plexEpisodeExistsCache)) {
-          this.plexEpisodeExistsCache[otherCacheKey] = {
-            exists: this.seasonHasTieredEpisodes(episodeVersions, !is4k),
-            verified: episodeVerified,
-          };
-        }
-        if (seasonHasTier) {
-          hasTier = true;
-          break;
-        }
-      } catch {
-        verified = false;
-      }
-    }
-
-    return { hasTier, verified };
-  }
-
-  private async mediaExistsInPlex(
-    media: Media,
-    is4k: boolean
-  ): Promise<{ existsInPlex: boolean; seasonsMap?: Map<number, boolean> }> {
-    const ratingKeys = media.getPlexRatingKeys();
-    let existsInPlex = false;
-
-    for (const ratingKey of ratingKeys) {
-      const probe = await this.probePlexRatingKey(media, ratingKey);
-
-      if (probe === 'missing') {
-        await this.dropStoredPlexRatingKey(media, ratingKey);
-        continue;
-      }
-
-      if (probe === 'error') {
-        existsInPlex = true;
-        continue;
-      }
-
-      const plexMedia = this.plexMetadataCache[ratingKey];
-
-      if (media.mediaType === 'movie') {
-        if (!existsInPlex) {
-          if (is4k) {
-            if (
-              !plexMedia?.Media?.length ||
-              plexMedia.Media.some(
-                (mediaItem) => (mediaItem.width ?? 0) >= 2000
-              )
-            ) {
-              existsInPlex = true;
-            }
-          } else if (
-            !this.enable4kMovie ||
-            !plexMedia?.Media?.length ||
-            plexMedia.Media.some((mediaItem) => (mediaItem.width ?? 0) < 2000)
-          ) {
-            existsInPlex = true;
-          }
-        }
-        continue;
-      }
-
-      if (!is4k && !this.enable4kShow) {
-        existsInPlex = true;
-        continue;
-      }
-
-      if (existsInPlex) {
-        continue;
-      }
-
-      const { hasTier, verified } = await this.tvKeyHasTieredEpisodes(
-        ratingKey,
-        is4k
-      );
-      if (hasTier || !verified) {
-        existsInPlex = true;
-      }
-    }
-
-    if (media.mediaType === 'tv') {
-      const seasonsMap: Map<number, boolean> = new Map();
-      const filteredSeasons = media.seasons.filter(
-        (season) =>
-          season[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE ||
-          season[is4k ? 'status4k' : 'status'] ===
-            MediaStatus.PARTIALLY_AVAILABLE
-      );
-
-      for (const season of filteredSeasons) {
-        const seasonExists = await this.seasonExistsInPlex(media, season, is4k);
-
-        if (seasonExists) {
-          seasonsMap.set(season.seasonNumber, true);
-        }
-      }
-
-      return { existsInPlex, seasonsMap };
-    }
-
-    return { existsInPlex };
-  }
-
-  private seasonHasTieredEpisodes(
-    episodeVersions: { width?: number }[],
-    is4k: boolean
-  ): boolean {
-    if (is4k) {
-      return episodeVersions.some(
-        (mediaItem) => (mediaItem.width ?? 0) >= 2000
-      );
-    }
-    if (this.enable4kShow) {
-      return episodeVersions.some((mediaItem) => (mediaItem.width ?? 0) < 2000);
-    }
-    return episodeVersions.length > 0;
-  }
-
-  private async seasonExistsInPlex(
-    media: Media,
-    season: Season,
-    is4k: boolean
-  ): Promise<boolean> {
-    const ratingKeys = media.getPlexRatingKeys();
-    let sawError = false;
-
-    for (const ratingKey of ratingKeys) {
-      if (!(ratingKey in this.plexSeasonsCache)) {
-        const probe = await this.probePlexRatingKey(media, ratingKey);
-        if (probe === 'missing') {
-          await this.dropStoredPlexRatingKey(media, ratingKey);
-          continue;
-        }
-        if (probe === 'error') {
-          sawError = true;
-          continue;
-        }
-      }
-
-      const seasonMeta = this.plexSeasonsCache[ratingKey]?.find(
-        (plexSeason) => plexSeason.index === season.seasonNumber
-      );
-
-      if (!seasonMeta) {
-        continue;
-      }
-
-      const cacheKey = `${is4k ? '4k' : 'std'}-${seasonMeta.ratingKey}`;
-      const otherCacheKey = `${is4k ? 'std' : '4k'}-${seasonMeta.ratingKey}`;
-
-      if (cacheKey in this.plexEpisodeExistsCache) {
-        const cached = this.plexEpisodeExistsCache[cacheKey];
-        if (cached.exists || !cached.verified) {
-          return true;
-        }
-        continue;
-      }
-
-      try {
-        const episodes =
-          (await this.plexClient?.getChildrenMetadata(seasonMeta.ratingKey)) ??
-          [];
-        const episodeVersions = episodes.flatMap(
-          (episode) => episode.Media ?? []
-        );
-        const episodeVerified =
-          episodes.length === 0 ||
-          episodes.every((episode) => episode.Media?.length);
-        const seasonExists = this.seasonHasTieredEpisodes(
-          episodeVersions,
-          is4k
-        );
-        this.plexEpisodeExistsCache[cacheKey] = {
-          exists: seasonExists,
-          verified: episodeVerified,
-        };
-        if (!(otherCacheKey in this.plexEpisodeExistsCache)) {
-          this.plexEpisodeExistsCache[otherCacheKey] = {
-            exists: this.seasonHasTieredEpisodes(episodeVersions, !is4k),
-            verified: episodeVerified,
-          };
-        }
-        if (seasonExists || !episodeVerified) {
-          return true;
-        }
-      } catch {
-        this.plexEpisodeExistsCache[cacheKey] = {
-          exists: true,
-          verified: true,
-        };
-        return true;
-      }
-    }
-
-    return sawError;
-  }
-
-  // Jellyfin
-  private async mediaExistsInJellyfin(
-    media: Media,
-    is4k: boolean
-  ): Promise<{ existsInJellyfin: boolean; seasonsMap?: Map<number, boolean> }> {
-    const ratingKey = media.jellyfinMediaId;
-    const ratingKey4k = media.jellyfinMediaId4k;
-    let existsInJellyfin = false;
-    let preventSeasonSearch = false;
-
-    // Check each jellyfin instance to see if the media still exists
-    // If found, we will assume the media exists and prevent removal
-    // We can use the cache we built when we fetched the series with mediaExistsInJellyfin
-    try {
-      let jellyfinMedia: JellyfinLibraryItem | undefined;
-
-      if (ratingKey && !is4k) {
-        jellyfinMedia = await this.jellyfinClient?.getItemData(ratingKey);
-
-        if (media.mediaType === 'tv' && jellyfinMedia !== undefined) {
-          this.jellyfinSeasonsCache[ratingKey] =
-            await this.jellyfinClient?.getSeasons(ratingKey);
-        }
-      }
-
-      if (ratingKey4k && is4k) {
-        jellyfinMedia = await this.jellyfinClient?.getItemData(ratingKey4k);
-
-        if (media.mediaType === 'tv' && jellyfinMedia !== undefined) {
-          this.jellyfinSeasonsCache[ratingKey4k] =
-            await this.jellyfinClient?.getSeasons(ratingKey4k);
-        }
-      }
-
-      if (jellyfinMedia) {
-        existsInJellyfin = true;
-      }
-    } catch (ex) {
-      if (!ex.message.includes('404') && !ex.message.includes('500')) {
-        existsInJellyfin = true;
-        preventSeasonSearch = true;
-        logger.debug(
-          `Failure retrieving the ${is4k ? '4K' : 'non-4K'} ${
-            media.mediaType === 'tv' ? 'show' : 'movie'
-          } [TMDB ID ${media.tmdbId}] from Jellyfin.`,
-          {
-            errorMessage: ex.message,
-            label: 'AvailabilitySync',
-          }
-        );
-      }
-    }
-
-    // Here we check each season in jellyfin for availability
-    // If the API returns an error other than a 404,
-    // we will have to prevent the season check from happening
-    if (media.mediaType === 'tv') {
-      const seasonsMap: Map<number, boolean> = new Map();
-
-      if (!preventSeasonSearch) {
-        const filteredSeasons = media.seasons.filter(
-          (season) =>
-            season[is4k ? 'status4k' : 'status'] === MediaStatus.AVAILABLE ||
-            season[is4k ? 'status4k' : 'status'] ===
-              MediaStatus.PARTIALLY_AVAILABLE
-        );
-
-        for (const season of filteredSeasons) {
-          const seasonExists = await this.seasonExistsInJellyfin(
-            media,
-            season,
-            is4k
-          );
-
-          if (seasonExists) {
-            seasonsMap.set(season.seasonNumber, true);
-          }
-        }
-      }
-
-      return { existsInJellyfin, seasonsMap };
-    }
-
-    return { existsInJellyfin };
-  }
-
-  private async seasonExistsInJellyfin(
-    media: Media,
-    season: Season,
-    is4k: boolean
-  ): Promise<boolean> {
-    const ratingKey = media.jellyfinMediaId;
-    const ratingKey4k = media.jellyfinMediaId4k;
-    let seasonExistsInJellyfin = false;
-
-    let jellyfinSeasons: JellyfinLibraryItem[] | undefined;
-
-    if (ratingKey && !is4k) {
-      jellyfinSeasons = this.jellyfinSeasonsCache[ratingKey];
-    }
-
-    if (ratingKey4k && is4k) {
-      jellyfinSeasons = this.jellyfinSeasonsCache[ratingKey4k];
-    }
-
-    const seasonMeta = jellyfinSeasons?.find(
-      (jellyfinSeason) => jellyfinSeason.IndexNumber === season.seasonNumber
-    );
-
-    if (seasonMeta) {
-      const seriesId = is4k ? ratingKey4k : ratingKey;
-
-      if (seriesId) {
-        const cacheKey = `${seriesId}-${seasonMeta.Id}`;
-
-        if (cacheKey in this.jellyfinEpisodeExistsCache) {
-          seasonExistsInJellyfin = this.jellyfinEpisodeExistsCache[cacheKey];
-        } else {
-          try {
-            // Season metadata exists, but we need to verify it has actual
-            // episode files. Jellyfin keeps season entries even after all
-            // episodes are deleted. getEpisodes already filters out
-            // virtual episodes.
-            const episodes = await this.jellyfinClient.getEpisodes(
-              seriesId,
-              seasonMeta.Id
-            );
-
-            seasonExistsInJellyfin = episodes.length > 0;
-          } catch {
-            // If we can't fetch episodes, assume the season exists
-            // to avoid false removal
-            seasonExistsInJellyfin = true;
-          }
-
-          this.jellyfinEpisodeExistsCache[cacheKey] = seasonExistsInJellyfin;
-        }
-      }
-    }
-
-    return seasonExistsInJellyfin;
   }
 }
 

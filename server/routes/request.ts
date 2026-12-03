@@ -1,5 +1,3 @@
-import RadarrAPI from '@server/api/servarr/radarr';
-import SonarrAPI from '@server/api/servarr/sonarr';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -8,7 +6,6 @@ import {
 import { getRepository } from '@server/datasource';
 import Media from '@server/entity/Media';
 import {
-  BlocklistedMediaError,
   DuplicateMediaRequestError,
   MediaRequest,
   NoSeasonsAvailableError,
@@ -191,91 +188,10 @@ requestRoutes.get<Record<string, unknown>, RequestResultsResponse>(
         .skip(skip)
         .getManyAndCount();
 
-      const settings = getSettings();
-
-      // get all quality profiles for every configured sonarr server
-      const sonarrServers = await Promise.all(
-        settings.sonarr.map(async (sonarrSetting) => {
-          const sonarr = new SonarrAPI({
-            apiKey: sonarrSetting.apiKey,
-            url: SonarrAPI.buildUrl(sonarrSetting, '/api/v3'),
-          });
-
-          return {
-            id: sonarrSetting.id,
-            profiles: await sonarr.getProfiles().catch(() => undefined),
-          };
-        })
-      );
-
-      // get all quality profiles for every configured radarr server
-      const radarrServers = await Promise.all(
-        settings.radarr.map(async (radarrSetting) => {
-          const radarr = new RadarrAPI({
-            apiKey: radarrSetting.apiKey,
-            url: RadarrAPI.buildUrl(radarrSetting, '/api/v3'),
-          });
-
-          return {
-            id: radarrSetting.id,
-            profiles: await radarr.getProfiles().catch(() => undefined),
-          };
-        })
-      );
-
-      // add profile names to the media requests, with undefined if not found
-      let mappedRequests = requests.map((r) => {
-        switch (r.type) {
-          case MediaType.MOVIE: {
-            const profileName = radarrServers
-              .find((serverr) => serverr.id === r.serverId)
-              ?.profiles?.find((profile) => profile.id === r.profileId)?.name;
-
-            return {
-              ...r,
-              profileName,
-            };
-          }
-          case MediaType.TV: {
-            return {
-              ...r,
-              profileName: sonarrServers
-                .find((serverr) => serverr.id === r.serverId)
-                ?.profiles?.find((profile) => profile.id === r.profileId)?.name,
-            };
-          }
-        }
-      });
-
-      // add canRemove prop if user has permission
-      if (req.user?.hasPermission(Permission.MANAGE_REQUESTS)) {
-        mappedRequests = mappedRequests.map((r) => {
-          switch (r.type) {
-            case MediaType.MOVIE: {
-              return {
-                ...r,
-                // check if the radarr server for this request is configured
-                canRemove: radarrServers.some(
-                  (server) =>
-                    server.id ===
-                    (r.is4k ? r.media.serviceId4k : r.media.serviceId)
-                ),
-              };
-            }
-            case MediaType.TV: {
-              return {
-                ...r,
-                // check if the sonarr server for this request is configured
-                canRemove: sonarrServers.some(
-                  (server) =>
-                    server.id ===
-                    (r.is4k ? r.media.serviceId4k : r.media.serviceId)
-                ),
-              };
-            }
-          }
-        });
-      }
+      // Requests are pure bookkeeping now: removing one only touches the local
+      // record, so any request manager may remove it.
+      const canRemove = !!req.user?.hasPermission(Permission.MANAGE_REQUESTS);
+      const mappedRequests = requests.map((r) => ({ ...r, canRemove }));
 
       return res.status(200).json({
         pageInfo: {
@@ -285,24 +201,7 @@ requestRoutes.get<Record<string, unknown>, RequestResultsResponse>(
           page: Math.ceil(skip / pageSize) + 1,
         },
         results: mappedRequests,
-        serviceErrors: {
-          radarr: radarrServers
-            .filter((s) => !s.profiles)
-            .map((s) => ({
-              id: s.id,
-              name:
-                settings.radarr.find((r) => r.id === s.id)?.name ||
-                `Radarr ${s.id}`,
-            })),
-          sonarr: sonarrServers
-            .filter((s) => !s.profiles)
-            .map((s) => ({
-              id: s.id,
-              name:
-                settings.sonarr.find((r) => r.id === s.id)?.name ||
-                `Sonarr ${s.id}`,
-            })),
-        },
+        serviceErrors: { radarr: [], sonarr: [] },
       });
     } catch (e) {
       next({ status: 500, message: e.message });
@@ -336,8 +235,6 @@ requestRoutes.post<never, MediaRequest, MediaRequestBody>(
           return next({ status: 409, message: error.message });
         case NoSeasonsAvailableError:
           return next({ status: 202, message: error.message });
-        case BlocklistedMediaError:
-          return next({ status: 403, message: error.message });
         default:
           return next({ status: 500, message: error.message });
       }
@@ -543,27 +440,11 @@ requestRoutes.put<{ requestId: string }>(
               }
             }
 
-            request.serverId = req.body.serverId;
-            request.profileId = req.body.profileId;
-            request.rootFolder = req.body.rootFolder;
-            request.tags = req.body.tags;
             request.requestedBy = requestUser as User;
 
             await requestRepository.save(request);
           } else if (request.type === MediaType.TV) {
             const mediaRepository = getRepository(Media);
-            if (
-              req.user?.hasPermission(
-                [Permission.MANAGE_REQUESTS, Permission.REQUEST_ADVANCED],
-                { type: 'or' }
-              )
-            ) {
-              request.serverId = req.body.serverId;
-              request.profileId = req.body.profileId;
-              request.rootFolder = req.body.rootFolder;
-              request.languageProfileId = req.body.languageProfileId;
-              request.tags = req.body.tags;
-            }
             request.requestedBy = requestUser as User;
 
             const requestedSeasons = req.body.seasons as number[] | undefined;

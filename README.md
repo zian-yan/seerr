@@ -8,34 +8,73 @@
 </p>
 <p align="center">
 <a href="https://discord.gg/seerr"><img src="https://img.shields.io/discord/783137440809746482" alt="Discord"></a>
-<a href="https://hub.docker.com/r/seerr/seerr"><img src="https://img.shields.io/docker/pulls/seerr/seerr" alt="Docker pulls"></a>
 <a href="https://translate.seerr.dev/engage/seerr/"><img src="https://translate.seerr.dev/widget/seerr/svg-badge.svg" alt="Translation status" /></a>
 <a href="https://github.com/seerr-team/seerr/blob/develop/LICENSE"><img src="https://img.shields.io/github/license/seerr-team/seerr" alt="GitHub"></a>
 
-**Seerr** is a free and open source software application for managing requests for your media library. It integrates with the media server of your choice: [Jellyfin](https://jellyfin.org), [Plex](https://plex.tv), and [Emby](https://emby.media/). In addition, it integrates with your existing services, such as **[Sonarr](https://sonarr.tv/)**, **[Radarr](https://radarr.video/)**.
+**Seerr Requests** is a media **browsing + request portal** built on top of Seerr. Users browse and search movies and series from TMDB, submit a request, and the admin adds the media to the library **outside of the app**. The system watches the [Jellyfin](https://jellyfin.org) / [Emby](https://emby.media/) library and flips the request to "available" automatically once the item shows up.
+
+This deployment deliberately contains **no downloader or indexer integration**: Radarr, Sonarr, download tracking, Plex, Issues, Blocklist and Override Rules have been removed.
 
 ## Current Features
 
-- Full Jellyfin/Emby/Plex integration including authentication with user import & management.
+- Full Jellyfin/Emby integration including authentication with user import & management (media server admins become app admins).
 - Support for **PostgreSQL** and **SQLite** databases.
 - Supports Movies, Shows and Mixed Libraries.
-- Ability to change email addresses for SMTP purposes.
-- Easy integration with your existing services. Currently, Seerr supports Sonarr and Radarr. More to come!
-- Jellyfin/Emby/Plex library scan, to keep track of the titles which are already available.
-- Customizable request system, which allows users to request individual seasons or movies in a friendly, easy-to-use interface.
-- Incredibly simple request management UI. Don't dig through the app to simply approve recent requests!
+- TMDB-powered discovery, search, and movie/series/season/episode details.
+- Customizable request system: users request individual seasons or whole movies/series in a friendly, easy-to-use interface.
+- Three-step request lifecycle: **Pending → Approved → Available**.
+  - `Pending`: waiting for an admin to accept the request.
+  - `Approved`: the admin accepted it and is handling it offline.
+  - `Available`: the Emby/Jellyfin library scan found the item by TMDB/IMDb/TVDB id - no admin action required.
+- Library watcher: incremental scan every 30 minutes plus a daily full reconciliation; media removed from the library is demoted automatically.
+- Admin operation log with per-action filtering (`/settings/audit`).
 - Granular permission system.
-- Support for various notification agents.
-- Mobile-friendly design, for when you need to approve requests on the go!
-- Support for watchlisting & blocklisting media.
-
-With more features on the way! Check out our [issue tracker](/../../issues) to see the features which have already been requested.
+- Support for various notification agents (email, Discord, Telegram, web push, webhooks, ...).
+- Mobile-friendly, responsive design.
 
 ## Getting Started
 
 Check out our documentation for instructions on how to install and run Seerr:
 
 https://docs.seerr.dev/getting-started/
+
+## Local Development
+
+```bash
+pnpm install
+pnpm dev
+```
+
+The app listens on `http://localhost:5055`. On first launch the setup wizard asks for:
+
+1. The Emby/Jellyfin server URL and an API key (Dashboard → API Keys). Server admins become app admins.
+2. A TMDB API key (Settings → General) for all browsing/search metadata.
+3. Optional notification agents (Settings → Notifications).
+
+### Container image
+
+Images built by GitHub Actions are published **only** to GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/OWNER/seerr:latest                      # replace OWNER with your GitHub user/org
+docker pull ghcr.io/OWNER/seerr:vX.Y.Z                      # release tags
+```
+
+Nothing is pushed to Docker Hub. The workflow still authenticates against `dhi.io`
+(Docker Hardened Images) to pull build-time base images.
+
+### How "available" is determined
+
+1. A user submits a request → `Pending`.
+2. An admin approves it → `Approved` (media is marked as processing).
+3. The scheduled job `Library Recently Added Scan` polls Emby/Jellyfin every 30 minutes
+   (configurable under Settings → Jobs & Cache). Items are matched by TMDB id, falling
+   back to IMDb/TVDB ids, and the matching request becomes `Available` automatically.
+4. `Library Full Scan` runs once a day as a safety net, and `Media Availability Sync`
+   demotes titles that disappeared from the library.
+
+No manual step is needed to mark something as available - adding the file to the media
+server is enough.
 
 ## Preview
 

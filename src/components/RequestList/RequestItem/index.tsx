@@ -11,10 +11,6 @@ import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
 import {
-  getRequestDownloadStatus,
-  refreshIntervalHelper,
-} from '@app/utils/refreshIntervalHelper';
-import {
   ArrowPathIcon,
   CheckIcon,
   PencilIcon,
@@ -79,18 +75,7 @@ const RequestItemError = ({
   const { mediaUrl: plexUrl, mediaUrl4k: plexUrl4k } = useDeepLinks({
     mediaUrl: requestData?.media?.mediaUrl,
     mediaUrl4k: requestData?.media?.mediaUrl4k,
-    iOSPlexUrl: requestData?.media?.iOSPlexUrl,
-    iOSPlexUrl4k: requestData?.media?.iOSPlexUrl4k,
   });
-
-  const requestDownloadStatus = getRequestDownloadStatus(
-    requestData?.media?.[
-      requestData?.is4k ? 'downloadStatus4k' : 'downloadStatus'
-    ],
-    requestData?.type === 'tv'
-      ? (requestData?.seasons ?? []).map((season) => season.seasonNumber)
-      : []
-  );
 
   return (
     <div className="flex h-64 w-full flex-col justify-center rounded-xl bg-gray-800 py-4 text-gray-400 shadow-md ring-1 ring-red-500 xl:h-28 xl:flex-row">
@@ -151,17 +136,10 @@ const RequestItemError = ({
                         requestData.is4k ? 'status4k' : 'status'
                       ]
                     }
-                    downloadItem={requestDownloadStatus}
                     title={intl.formatMessage(messages.unknowntitle)}
-                    inProgress={requestDownloadStatus.length > 0}
                     is4k={requestData.is4k}
                     mediaType={requestData.type}
                     plexUrl={requestData.is4k ? plexUrl4k : plexUrl}
-                    serviceUrl={
-                      requestData.is4k
-                        ? requestData.media.serviceUrl4k
-                        : requestData.media.serviceUrl
-                    }
                   />
                 )}
               </div>
@@ -318,13 +296,11 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
     revalidateOnMount: false,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
-    refreshInterval: refreshIntervalHelper(
-      {
-        downloadStatus: request.media.downloadStatus,
-        downloadStatus4k: request.media.downloadStatus4k,
-      },
-      15000
-    ),
+    refreshInterval:
+      request.media.status === MediaStatus.PROCESSING ||
+      request.media.status4k === MediaStatus.PROCESSING
+        ? 15000
+        : 0,
   });
 
   useEffect(() => {
@@ -400,8 +376,6 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
   const { mediaUrl: plexUrl, mediaUrl4k: plexUrl4k } = useDeepLinks({
     mediaUrl: requestData?.media?.mediaUrl,
     mediaUrl4k: requestData?.media?.mediaUrl4k,
-    iOSPlexUrl: requestData?.media?.iOSPlexUrl,
-    iOSPlexUrl4k: requestData?.media?.iOSPlexUrl4k,
   });
 
   if (!title && !error) {
@@ -421,13 +395,6 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
       />
     );
   }
-
-  const requestDownloadStatus = getRequestDownloadStatus(
-    requestData.media[requestData.is4k ? 'downloadStatus4k' : 'downloadStatus'],
-    requestData.type === 'tv'
-      ? requestData.seasons.map((season) => season.seasonNumber)
-      : []
-  );
 
   return (
     <>
@@ -555,18 +522,11 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
                   status={
                     requestData.media[requestData.is4k ? 'status4k' : 'status']
                   }
-                  downloadItem={requestDownloadStatus}
                   title={isMovie(title) ? title.title : title.name}
-                  inProgress={requestDownloadStatus.length > 0}
                   is4k={requestData.is4k}
                   tmdbId={requestData.media.tmdbId}
                   mediaType={requestData.type}
                   plexUrl={requestData.is4k ? plexUrl4k : plexUrl}
-                  serviceUrl={
-                    requestData.is4k
-                      ? requestData.media.serviceUrl4k
-                      : requestData.media.serviceUrl
-                  }
                 />
               )}
             </div>
@@ -673,16 +633,6 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
                       </Link>
                     ),
                   })}
-                </span>
-              </div>
-            )}
-            {request.profileName && (
-              <div className="card-field">
-                <span className="card-field-name">
-                  {intl.formatMessage(messages.profileName)}
-                </span>
-                <span className="flex truncate text-sm text-gray-300">
-                  {request.profileName}
                 </span>
               </div>
             )}

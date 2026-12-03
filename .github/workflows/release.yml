@@ -14,9 +14,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  DOCKER_HUB: seerr/seerr
-
 jobs:
   changelog:
     name: Generate changelog
@@ -131,12 +128,6 @@ jobs:
           - name: Set up Docker Buildx
             uses: docker/setup-buildx-action@v4.4.1
 
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v4.8.0
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_TOKEN_RW }}
-
       - name: Log in to Docker Hardened Images
         uses: docker/login-action@v4.8.0
         with:
@@ -160,7 +151,6 @@ jobs:
         uses: docker/metadata-action@v6.2.0
         with:
           images: |
-            ${{ env.DOCKER_HUB }}
             ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{raw}}
@@ -192,17 +182,13 @@ jobs:
           - name: Resolve manifest digest
             id: digests
             run: |
-              DIGEST=$(docker buildx imagetools inspect "${{ env.DOCKER_HUB }}:${{ env.VERSION }}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+              DIGEST=$(docker buildx imagetools inspect "ghcr.io/${{ github.repository }}:${{ env.VERSION }}" --format '{{json .Manifest.Digest}}' | tr -d '"')
               echo "IMAGE_DIGEST=$DIGEST" >> $GITHUB_OUTPUT
 
           - name: Also tag :latest (non-pre-release only)
             shell: bash
             if: ${{ !contains(env.VERSION, '-') }}
             run: |
-              docker buildx imagetools create \
-                -t ${{ env.DOCKER_HUB }}:latest \
-                ${{ env.DOCKER_HUB }}:${{ env.VERSION }}
-
               docker buildx imagetools create \
                 -t ghcr.io/${{ github.repository }}:latest \
                 ghcr.io/${{ github.repository }}:${{ env.VERSION }}
@@ -232,12 +218,6 @@ jobs:
           - name: Install Trivy
             uses: aquasecurity/setup-trivy@v0.3.1
 
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v4.8.0
-        with:
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_TOKEN_RW }}
-
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4.8.0
         with:
@@ -248,29 +228,20 @@ jobs:
       - name: Sign images
         run: |
           cosign sign --recursive "ghcr.io/${{ github.repository }}@${{ needs.publish.outputs.image_digest }}"
-          cosign sign --recursive "${{ env.DOCKER_HUB }}@${{ needs.publish.outputs.image_digest }}"
 
-      - name: Generate SBOMs
+      - name: Generate SBOM
         run: |
-          trivy image --format cyclonedx --output seerr-ghcr-image-${{ env.VERSION }}.sbom \
+          trivy image --format cyclonedx --output seerr-image-${{ env.VERSION }}.sbom \
             "ghcr.io/${{ github.repository }}@${{ needs.publish.outputs.image_digest }}"
 
-          trivy image --format cyclonedx --output seerr-dockerhub-image-${{ env.VERSION }}.sbom \
-            "${{ env.DOCKER_HUB }}@${{ needs.publish.outputs.image_digest }}"
-
-      - name: Attest SBOMs
+      - name: Attest SBOM
         run: |
           cosign attest \
             --type cyclonedx \
-            --predicate seerr-ghcr-image-${{ env.VERSION }}.sbom \
+            --predicate seerr-image-${{ env.VERSION }}.sbom \
             "ghcr.io/${{ github.repository }}@${{ needs.publish.outputs.image_digest }}"
 
-          cosign attest \
-            --type cyclonedx \
-            --predicate seerr-dockerhub-image-${{ env.VERSION }}.sbom \
-            "${{ env.DOCKER_HUB }}@${{ needs.publish.outputs.image_digest }}"
-
-      - name: Upload SBOMs
+      - name: Upload SBOM
         uses: actions/upload-artifact@v7.0.2
         with:
           name: sboms-${{ env.VERSION }}
@@ -297,18 +268,9 @@ jobs:
                 --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
                 --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 
-              cosign verify "${{ env.DOCKER_HUB }}@${{ needs.publish.outputs.image_digest }}" \
-                --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
-                --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
-
           - name: Verify attestations
             run: |
               cosign verify-attestation "ghcr.io/${{ github.repository }}@${{ needs.publish.outputs.image_digest }}" \
-                --type cyclonedx \
-                --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
-                --certificate-oidc-issuer "https://token.actions.githubusercontent.com" > /dev/null
-
-                cosign verify-attestation "${{ env.DOCKER_HUB }}@${{ needs.publish.outputs.image_digest }}" \
                 --type cyclonedx \
                 --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
                 --certificate-oidc-issuer "https://token.actions.githubusercontent.com" > /dev/null

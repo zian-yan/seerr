@@ -1,6 +1,4 @@
 import JellyfinAPI from '@server/api/jellyfin';
-import PlexTvAPI from '@server/api/plextv';
-import TautulliAPI from '@server/api/tautulli';
 import { MediaType } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { UserType } from '@server/constants/user';
@@ -15,7 +13,6 @@ import type {
   QuotaResponse,
   UserRequestsResponse,
   UserResultsResponse,
-  UserWatchDataResponse,
 } from '@server/interfaces/api/userInterfaces';
 import { Permission, hasPermission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
@@ -209,7 +206,6 @@ router.post(
         username: body.username,
         password: body.password,
         permissions: settings.main.defaultPermissions,
-        plexToken: '',
         userType: UserType.LOCAL,
       });
 
@@ -681,78 +677,6 @@ router.delete<{ id: string }>(
 );
 
 router.post(
-  '/import-from-plex',
-  isAuthenticated(Permission.MANAGE_USERS),
-  async (req, res, next) => {
-    try {
-      const settings = getSettings();
-      const userRepository = getRepository(User);
-      const body = req.body as { plexIds: string[] } | undefined;
-
-      // taken from auth.ts
-      const mainUser = await userRepository.findOneOrFail({
-        select: { id: true, plexToken: true },
-        where: { id: 1 },
-      });
-      const mainPlexTv = new PlexTvAPI(mainUser.plexToken ?? '');
-
-      const plexUsersResponse = await mainPlexTv.getUsers();
-      const createdUsers: User[] = [];
-      let refreshedUsers = 0;
-      for (const rawUser of plexUsersResponse.MediaContainer.User) {
-        const account = rawUser.$;
-
-        if (account.email) {
-          const user = await userRepository
-            .createQueryBuilder('user')
-            .where('user.plexId = :id', { id: account.id })
-            .orWhere('user.email = :email', {
-              email: account.email.toLowerCase(),
-            })
-            .getOne();
-
-          if (user) {
-            // Update the user's avatar with their Plex thumbnail, in case it changed
-            user.avatar = account.thumb;
-            user.email = account.email;
-            user.plexUsername = account.username;
-
-            // In case the user was previously a local account
-            if (user.userType === UserType.LOCAL) {
-              user.userType = UserType.PLEX;
-              user.plexId = parseInt(account.id);
-            }
-            await userRepository.save(user);
-            refreshedUsers += 1;
-          } else if (!body || body.plexIds.includes(account.id)) {
-            if (await mainPlexTv.checkUserAccess(parseInt(account.id))) {
-              const newUser = new User({
-                plexUsername: account.username,
-                email: account.email,
-                permissions: settings.main.defaultPermissions,
-                plexId: parseInt(account.id),
-                plexToken: '',
-                avatar: account.thumb,
-                userType: UserType.PLEX,
-              });
-              await userRepository.save(newUser);
-              createdUsers.push(newUser);
-            }
-          }
-        }
-      }
-
-      return res.status(201).json({
-        createdUsers: User.filterMany(createdUsers),
-        refreshedUsers,
-      });
-    } catch (e) {
-      next({ status: 500, message: e.message });
-    }
-  }
-);
-
-router.post(
   '/import-from-jellyfin',
   isAuthenticated(Permission.MANAGE_USERS),
   async (req, res, next) => {
@@ -862,104 +786,6 @@ router.get<{ id: string }, QuotaResponse>(
   }
 );
 
-router.get<{ id: string }, UserWatchDataResponse>(
-  '/:id/watch_data',
-  isOwnProfileOrAdmin(),
-  async (req, res, next) => {
-    const settings = getSettings().tautulli;
-
-    if (!settings.hostname || !settings.port || !settings.apiKey) {
-      return next({
-        status: 404,
-        message: 'Tautulli API not configured.',
-      });
-    }
-
-    try {
-      const user = await getRepository(User).findOneOrFail({
-        where: { id: Number(req.params.id) },
-        select: { id: true, plexId: true },
-      });
-
-      const tautulli = new TautulliAPI(settings);
-
-      const watchStats = await tautulli.getUserWatchStats(user);
-      const watchHistory = await tautulli.getUserWatchHistory(user);
-
-      const recentlyWatched = sortBy(
-        await getRepository(Media).find({
-          where: [
-            {
-              mediaType: MediaType.MOVIE,
-              ratingKey: In(
-                watchHistory
-                  .filter((record) => record.media_type === 'movie')
-                  .map((record) => record.rating_key)
-              ),
-            },
-            {
-              mediaType: MediaType.MOVIE,
-              ratingKey4k: In(
-                watchHistory
-                  .filter((record) => record.media_type === 'movie')
-                  .map((record) => record.rating_key)
-              ),
-            },
-            {
-              mediaType: MediaType.TV,
-              ratingKey: In(
-                watchHistory
-                  .filter((record) => record.media_type === 'episode')
-                  .map((record) => record.grandparent_rating_key)
-              ),
-            },
-            {
-              mediaType: MediaType.TV,
-              ratingKey4k: In(
-                watchHistory
-                  .filter((record) => record.media_type === 'episode')
-                  .map((record) => record.grandparent_rating_key)
-              ),
-            },
-          ],
-        }),
-        [
-          (media) =>
-            findIndex(
-              watchHistory,
-              (record) =>
-                (!!media.ratingKey &&
-                  parseInt(media.ratingKey) ===
-                    (record.media_type === 'movie'
-                      ? record.rating_key
-                      : record.grandparent_rating_key)) ||
-                (!!media.ratingKey4k &&
-                  parseInt(media.ratingKey4k) ===
-                    (record.media_type === 'movie'
-                      ? record.rating_key
-                      : record.grandparent_rating_key))
-            ),
-        ]
-      );
-
-      return res.status(200).json({
-        recentlyWatched,
-        playCount: watchStats.total_plays,
-      });
-    } catch (e) {
-      logger.error('Something went wrong fetching user watch data', {
-        label: 'API',
-        errorMessage: e.message,
-        userId: req.params.id,
-      });
-      next({
-        status: 500,
-        message: 'Failed to fetch user watch data.',
-      });
-    }
-  }
-);
-
 router.get<{ id: string }, WatchlistResponse>(
   '/:id/watchlist',
   async (req, res, next) => {
@@ -984,7 +810,7 @@ router.get<{ id: string }, WatchlistResponse>(
 
     const user = await getRepository(User).findOneOrFail({
       where: { id: Number(req.params.id) },
-      select: ['id', 'plexToken'],
+      select: ['id'],
     });
 
     if (user) {
@@ -1007,31 +833,12 @@ router.get<{ id: string }, WatchlistResponse>(
       }
     }
 
-    // We will just return an empty array if the user has no Plex token
-    if (!user.plexToken) {
-      return res.json({
-        page: 1,
-        totalPages: 1,
-        totalResults: 0,
-        results: [],
-      });
-    }
-
-    const plexTV = new PlexTvAPI(user.plexToken);
-
-    const watchlist = await plexTV.getWatchlist({ offset });
-
+    // Watchlists are local-only now that Plex is gone.
     return res.json({
-      page,
-      totalPages: Math.ceil(watchlist.totalSize / itemsPerPage),
-      totalResults: watchlist.totalSize,
-      results: watchlist.items.map((item) => ({
-        id: item.tmdbId,
-        ratingKey: item.ratingKey,
-        title: item.title,
-        mediaType: item.type === 'show' ? 'tv' : 'movie',
-        tmdbId: item.tmdbId,
-      })),
+      page: 1,
+      totalPages: 1,
+      totalResults: 0,
+      results: [],
     });
   }
 );

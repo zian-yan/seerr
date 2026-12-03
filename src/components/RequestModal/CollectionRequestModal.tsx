@@ -2,8 +2,6 @@ import Alert from '@app/components/Common/Alert';
 import Badge from '@app/components/Common/Badge';
 import CachedImage from '@app/components/Common/CachedImage';
 import Modal from '@app/components/Common/Modal';
-import type { RequestOverrides } from '@app/components/RequestModal/AdvancedRequester';
-import AdvancedRequester from '@app/components/RequestModal/AdvancedRequester';
 import QuotaDisplay from '@app/components/RequestModal/QuotaDisplay';
 import useToasts from '@app/hooks/useToasts';
 import { useUser } from '@app/hooks/useUser';
@@ -47,8 +45,6 @@ const CollectionRequestModal = ({
   is4k = false,
 }: RequestModalProps) => {
   const [isUpdating, setIsUpdating] = useState(false);
-  const [requestOverrides, setRequestOverrides] =
-    useState<RequestOverrides | null>(null);
   const [selectedParts, setSelectedParts] = useState<number[]>([]);
   const { addToast } = useToasts();
   const { data, error } = useSWR<Collection>(`/api/v1/collection/${tmdbId}`, {
@@ -57,10 +53,7 @@ const CollectionRequestModal = ({
   const intl = useIntl();
   const { user, hasPermission } = useUser();
   const { data: quota } = useSWR<QuotaResponse>(
-    user &&
-      (!requestOverrides?.user?.id || hasPermission(Permission.MANAGE_USERS))
-      ? `/api/v1/user/${requestOverrides?.user?.id ?? user.id}/quota`
-      : null
+    user ? `/api/v1/user/${user.id}/quota` : null
   );
 
   const currentlyRemaining =
@@ -187,17 +180,6 @@ const CollectionRequestModal = ({
     setIsUpdating(true);
 
     try {
-      let overrideParams = {};
-      if (requestOverrides) {
-        overrideParams = {
-          serverId: requestOverrides.server,
-          profileId: requestOverrides.profile,
-          rootFolder: requestOverrides.folder,
-          userId: requestOverrides.user?.id,
-          tags: requestOverrides.tags,
-        };
-      }
-
       await Promise.all(
         (
           data?.parts.filter((part) => selectedParts.includes(part.id)) ?? []
@@ -206,7 +188,6 @@ const CollectionRequestModal = ({
             mediaId: part.id,
             mediaType: 'movie',
             is4k,
-            ...overrideParams,
           });
         })
       );
@@ -238,7 +219,6 @@ const CollectionRequestModal = ({
       setIsUpdating(false);
     }
   }, [
-    requestOverrides,
     data?.parts,
     data?.name,
     onComplete,
@@ -303,11 +283,6 @@ const CollectionRequestModal = ({
           mediaType="movie"
           quota={quota?.movie}
           remaining={currentlyRemaining}
-          userOverride={
-            requestOverrides?.user && requestOverrides.user.id !== user?.id
-              ? requestOverrides?.user?.id
-              : undefined
-          }
         />
       )}
       <div className="flex flex-col">
@@ -517,18 +492,6 @@ const CollectionRequestModal = ({
           </div>
         </div>
       </div>
-      {hasPermission(
-        [Permission.REQUEST_ADVANCED, Permission.MANAGE_REQUESTS],
-        { type: 'or' }
-      ) && (
-        <AdvancedRequester
-          type="movie"
-          is4k={is4k}
-          onChange={(overrides) => {
-            setRequestOverrides(overrides);
-          }}
-        />
-      )}
     </Modal>
   );
 };

@@ -10,8 +10,7 @@ import useSWR from 'swr';
 
 const messages = defineMessages('components.Discover.PlexWatchlistSlider', {
   plexwatchlist: 'Your Watchlist',
-  emptywatchlist:
-    'Media added to your <PlexWatchlistSupportLink>Plex Watchlist</PlexWatchlistSupportLink> will appear here.',
+  emptywatchlist: 'Titles you save to your watchlist will appear here.',
 });
 
 const PlexWatchlistSlider = () => {
@@ -49,22 +48,11 @@ const PlexWatchlistSlider = () => {
         sliderKey="watchlist"
         isLoading={!watchlistItems}
         isEmpty={!!watchlistItems && watchlistItems.results.length === 0}
-        emptyMessage={intl.formatMessage(messages.emptywatchlist, {
-          PlexWatchlistSupportLink: (msg: React.ReactNode) => (
-            <a
-              href="https://support.plex.tv/articles/universal-watchlist/"
-              className="text-white transition duration-300 hover:underline"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {msg}
-            </a>
-          ),
-        })}
+        emptyMessage={intl.formatMessage(messages.emptywatchlist)}
         items={watchlistItems?.results.map((item) => (
           <TmdbTitleCard
             id={item.tmdbId}
-            key={`watchlist-slider-item-${item.ratingKey}`}
+            key={`watchlist-slider-item-${item.tmdbId}`}
             tmdbId={item.tmdbId}
             type={item.mediaType}
             isAddedToWatchlist={true}

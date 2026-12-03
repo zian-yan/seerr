@@ -10,13 +10,12 @@ import { useIntl } from 'react-intl';
 const messages = defineMessages('components.Settings', {
   menuGeneralSettings: 'General',
   menuUsers: 'Users',
-  menuPlexSettings: 'Plex',
   menuJellyfinSettings: '{mediaServerName}',
-  menuServices: 'Services',
   menuNetwork: 'Network',
   menuNotifications: 'Notifications',
   menuLogs: 'Logs',
   menuJobs: 'Jobs & Cache',
+  menuAuditLog: 'Operation Log',
   menuAbout: 'About',
   menuMetadataProviders: 'Metadata Providers',
 });
@@ -39,21 +38,10 @@ const SettingsLayout = ({ children }: SettingsLayoutProps) => {
       route: '/settings/users',
       regex: /^\/settings\/users/,
     },
-    settings.currentSettings.mediaServerType === MediaServerType.PLEX
-      ? {
-          text: intl.formatMessage(messages.menuPlexSettings),
-          route: '/settings/plex',
-          regex: /^\/settings\/plex/,
-        }
-      : {
-          text: getAvailableMediaServerName(),
-          route: '/settings/jellyfin',
-          regex: /^\/settings\/jellyfin/,
-        },
     {
-      text: intl.formatMessage(messages.menuServices),
-      route: '/settings/services',
-      regex: /^\/settings\/services/,
+      text: getAvailableMediaServerName(),
+      route: '/settings/jellyfin',
+      regex: /^\/settings\/jellyfin/,
     },
     {
       text: intl.formatMessage(messages.menuNetwork),
@@ -79,6 +67,11 @@ const SettingsLayout = ({ children }: SettingsLayoutProps) => {
       text: intl.formatMessage(messages.menuJobs),
       route: '/settings/jobs',
       regex: /^\/settings\/jobs/,
+    },
+    {
+      text: intl.formatMessage(messages.menuAuditLog),
+      route: '/settings/audit',
+      regex: /^\/settings\/audit/,
     },
     {
       text: intl.formatMessage(messages.menuAbout),

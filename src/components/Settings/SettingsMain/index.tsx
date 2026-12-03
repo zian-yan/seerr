@@ -1,4 +1,3 @@
-import BlocklistedTagsSelector from '@app/components/BlocklistedTagsSelector';
 import Button from '@app/components/Common/Button';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import PageTitle from '@app/components/Common/PageTitle';
@@ -413,87 +412,6 @@ const SettingsMain = () => {
                         disableAll
                       />
                     </div>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <label htmlFor="blocklistRegion" className="text-label">
-                    <span>{intl.formatMessage(messages.blocklistRegion)}</span>
-                    <span className="label-tip">
-                      {intl.formatMessage(messages.blocklistRegionTip)}
-                    </span>
-                  </label>
-                  <div className="form-input-area">
-                    <div className="form-input-field">
-                      <RegionSelector
-                        value={values.blocklistRegion}
-                        name="blocklistRegion"
-                        onChange={setFieldValue}
-                        regionType="discover"
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <label htmlFor="blocklistLanguage" className="text-label">
-                    <span>
-                      {intl.formatMessage(messages.blocklistLanguage)}
-                    </span>
-                    <span className="label-tip">
-                      {intl.formatMessage(messages.blocklistLanguageTip)}
-                    </span>
-                  </label>
-                  <div className="form-input-area">
-                    <div className="form-input-field relative z-20">
-                      <LanguageSelector
-                        setFieldValue={setFieldValue}
-                        serverValue={data?.blocklistLanguage}
-                        value={values.blocklistLanguage}
-                        fieldName="blocklistLanguage"
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <label htmlFor="blocklistedTags" className="text-label">
-                    <span>{intl.formatMessage(messages.blocklistedTags)}</span>
-                    <span className="label-tip">
-                      {intl.formatMessage(messages.blocklistedTagsTip)}
-                    </span>
-                  </label>
-                  <div className="form-input-area">
-                    <div className="form-input-field relative z-10">
-                      <BlocklistedTagsSelector
-                        defaultValue={values.blocklistedTags}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="form-row">
-                  <label htmlFor="blocklistedTagsLimit" className="text-label">
-                    <span className="mr-2">
-                      {intl.formatMessage(messages.blocklistedTagsLimit)}
-                    </span>
-                    <SettingsBadge badgeType="advanced" />
-                    <span className="label-tip">
-                      {intl.formatMessage(messages.blocklistedTagsLimitTip)}
-                    </span>
-                  </label>
-                  <div className="form-input-area">
-                    <Field
-                      id="blocklistedTagsLimit"
-                      name="blocklistedTagsLimit"
-                      type="text"
-                      inputMode="numeric"
-                      className="short"
-                      placeholder={50}
-                    />
-                    {errors.blocklistedTagsLimit &&
-                      touched.blocklistedTagsLimit &&
-                      typeof errors.blocklistedTagsLimit === 'string' && (
-                        <div className="error">
-                          {errors.blocklistedTagsLimit}
-                        </div>
-                      )}
                   </div>
                 </div>
                 <div className="form-row">

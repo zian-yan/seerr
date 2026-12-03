@@ -7,7 +7,6 @@ import {
 import { getRepository } from '@server/datasource';
 import type { MediaRequestBody } from '@server/interfaces/api/requestInterfaces';
 import notificationManager, { Notification } from '@server/lib/notifications';
-import overrideRules from '@server/lib/overrideRules';
 import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
@@ -39,7 +38,6 @@ export class RequestPermissionError extends Error {}
 export class QuotaRestrictedError extends Error {}
 export class DuplicateMediaRequestError extends Error {}
 export class NoSeasonsAvailableError extends Error {}
-export class BlocklistedMediaError extends Error {}
 
 type MediaRequestOptions = {
   isAutoRequest?: boolean;
@@ -183,21 +181,17 @@ export class MediaRequest {
       media = new Media({
         tmdbId: tmdbMedia.id,
         tvdbId: requestBody.tvdbId ?? tmdbMedia.external_ids.tvdb_id,
+        // IMDb id is the fallback match key used by the library watcher when
+        // Emby/Jellyfin only exposes provider ids.
+        imdbId:
+          requestBody.mediaType === MediaType.MOVIE
+            ? tmdbMedia.external_ids.imdb_id
+            : undefined,
         status: !requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
         status4k: requestBody.is4k ? MediaStatus.PENDING : MediaStatus.UNKNOWN,
         mediaType: requestBody.mediaType,
       });
     } else {
-      if (media.status === MediaStatus.BLOCKLISTED) {
-        logger.warn('Request for media blocked due to being blocklisted', {
-          tmdbId: tmdbMedia.id,
-          mediaType: requestBody.mediaType,
-          label: 'Media Request',
-        });
-
-        throw new BlocklistedMediaError('This media is blocklisted.');
-      }
-
       if (
         (media.status === MediaStatus.UNKNOWN ||
           media.status === MediaStatus.DELETED) &&
@@ -262,73 +256,6 @@ export class MediaRequest {
       }
     }
 
-    const isAdvanced = user.hasPermission(
-      [Permission.MANAGE_REQUESTS, Permission.REQUEST_ADVANCED],
-      { type: 'or' }
-    );
-
-    const requestsServer =
-      isAdvanced && requestBody.serverId != null && requestBody.serverId >= 0;
-
-    // An unknown serverId, or one for the other 4K type, falls back to the default server
-    const requestedServiceId =
-      requestsServer &&
-      (requestBody.mediaType === MediaType.MOVIE
-        ? settings.radarr
-        : settings.sonarr
-      ).some(
-        (server) =>
-          server.id === requestBody.serverId && server.is4k === requestBody.is4k
-      )
-        ? requestBody.serverId
-        : undefined;
-
-    const useRequestedOptions =
-      isAdvanced && (!requestsServer || requestedServiceId !== undefined);
-
-    let rootFolder = useRequestedOptions ? requestBody.rootFolder : undefined;
-    let profileId = useRequestedOptions ? requestBody.profileId : undefined;
-    let tags = useRequestedOptions ? requestBody.tags : undefined;
-    const languageProfileId = useRequestedOptions
-      ? requestBody.languageProfileId
-      : undefined;
-
-    const ruleResult = await overrideRules({
-      mediaType: requestBody.mediaType,
-      is4k: requestBody.is4k || false,
-      serviceId: requestedServiceId,
-      tmdbMedia,
-      requestUser,
-      tags,
-    });
-    // Advanced users pick these in the modal, so we don't want to override them if they are set
-    const overrideRulesResult = isAdvanced
-      ? {
-          rootFolder: rootFolder ? null : ruleResult.rootFolder,
-          profileId: profileId ? null : ruleResult.profileId,
-          tags: tags ? null : ruleResult.tags,
-        }
-      : ruleResult;
-    if (overrideRulesResult.rootFolder) {
-      rootFolder = overrideRulesResult.rootFolder;
-    }
-    if (overrideRulesResult.profileId) {
-      profileId = overrideRulesResult.profileId;
-    }
-    if (overrideRulesResult.tags) {
-      tags = overrideRulesResult.tags;
-    }
-    if (
-      overrideRulesResult.rootFolder ||
-      overrideRulesResult.profileId ||
-      overrideRulesResult.tags
-    ) {
-      logger.debug('Override rule applied.', {
-        label: 'Override Rules',
-        overrides: overrideRulesResult,
-      });
-    }
-
     if (requestBody.mediaType === MediaType.MOVIE) {
       await mediaRepository.save(media);
 
@@ -366,10 +293,6 @@ export class MediaRequest {
           ? user
           : undefined,
         is4k: requestBody.is4k,
-        serverId: requestedServiceId,
-        profileId: profileId,
-        rootFolder: rootFolder,
-        tags: tags,
         isAutoRequest: options.isAutoRequest ?? false,
         ignoreQuota,
       });
@@ -481,11 +404,6 @@ export class MediaRequest {
           ? user
           : undefined,
         is4k: requestBody.is4k,
-        serverId: requestedServiceId,
-        profileId: profileId,
-        rootFolder: rootFolder,
-        languageProfileId: languageProfileId,
-        tags: tags,
         seasons: finalSeasons.map(
           (sn) =>
             new SeasonRequest({
@@ -567,49 +485,6 @@ export class MediaRequest {
 
   @Column({ default: false })
   public is4k: boolean;
-
-  @Column({ nullable: true })
-  public serverId: number;
-
-  @Column({ nullable: true })
-  public profileId: number;
-
-  @Column({ nullable: true })
-  public rootFolder: string;
-
-  @Column({ nullable: true })
-  public languageProfileId: number;
-
-  @Column({
-    type: 'text',
-    nullable: true,
-    transformer: {
-      from: (value: string | null): number[] | null => {
-        if (value) {
-          if (value === 'none') {
-            return [];
-          }
-          return value.split(',').map((v) => Number(v));
-        }
-        return null;
-      },
-      to: (value: number[] | null): string | null => {
-        if (value) {
-          const finalValue = value.join(',');
-
-          // We want to keep the actual state of an "empty array" so we use
-          // the keyword "none" to track this.
-          if (!finalValue) {
-            return 'none';
-          }
-
-          return finalValue;
-        }
-        return null;
-      },
-    },
-  })
-  public tags?: number[];
 
   @Column({ default: false })
   public isAutoRequest: boolean;

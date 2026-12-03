@@ -295,9 +295,6 @@ describe('Jellyfin Scanner', () => {
         })
       );
 
-      const settings = getSettings();
-      settings.radarr = [];
-      settings.sonarr = [];
       const request = await requestRepository.save(
         new MediaRequest({
           type: MediaType.TV,

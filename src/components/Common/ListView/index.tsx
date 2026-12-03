@@ -93,7 +93,7 @@ const ListView = ({
                     year={title.releaseDate}
                     mediaType={title.mediaType}
                     inProgress={
-                      (title.mediaInfo?.downloadStatus ?? []).length > 0
+                      false
                     }
                     canExpand
                   />
@@ -115,7 +115,7 @@ const ListView = ({
                     year={title.firstAirDate}
                     mediaType={title.mediaType}
                     inProgress={
-                      (title.mediaInfo?.downloadStatus ?? []).length > 0
+                      false
                     }
                     canExpand
                   />

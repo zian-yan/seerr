@@ -1,4 +1,3 @@
-import PlexTvAPI from '@server/api/plextv';
 import TheMovieDb, {
   MovieSortOptionsIterable,
   TvSortOptionsIterable,
@@ -949,55 +948,26 @@ discoverRoutes.get<Record<string, unknown>, WatchlistResponse>(
 
     const activeUser = await userRepository.findOne({
       where: { id: req.user?.id },
-      select: ['id', 'plexToken'],
+      select: ['id'],
     });
 
-    if (activeUser && !activeUser?.plexToken) {
-      // Non-Plex users can only see their own watchlist
-      const [result, total] = await getRepository(Watchlist).findAndCount({
-        where: { requestedBy: { id: activeUser?.id } },
-        relations: {
-          /*requestedBy: true,media:true*/
-        },
-        // loadRelationIds: true,
+    // Watchlists are stored locally (Plex watchlist sync was removed).
+    let result: Watchlist[] = [];
+    let total = 0;
+
+    if (activeUser) {
+      [result, total] = await getRepository(Watchlist).findAndCount({
+        where: { requestedBy: { id: activeUser.id } },
         take: itemsPerPage,
         skip: offset,
       });
-      if (total) {
-        return res.json({
-          page: page,
-          totalPages: Math.ceil(total / itemsPerPage),
-          totalResults: total,
-          results: result,
-        });
-      }
     }
-    if (!activeUser?.plexToken) {
-      // We will just return an empty array if the user has no Plex token
-      return res.json({
-        page: 1,
-        totalPages: 1,
-        totalResults: 0,
-        results: [],
-      });
-    }
-
-    // List watchlist from Plex
-    const plexTV = new PlexTvAPI(activeUser.plexToken);
-
-    const watchlist = await plexTV.getWatchlist({ offset });
 
     return res.json({
       page,
-      totalPages: Math.ceil(watchlist.totalSize / itemsPerPage),
-      totalResults: watchlist.totalSize,
-      results: watchlist.items.map((item) => ({
-        id: item.tmdbId,
-        ratingKey: item.ratingKey,
-        title: item.title,
-        mediaType: item.type === 'show' ? 'tv' : 'movie',
-        tmdbId: item.tmdbId,
-      })),
+      totalPages: Math.max(1, Math.ceil(total / itemsPerPage)),
+      totalResults: total,
+      results: result,
     });
   }
 );

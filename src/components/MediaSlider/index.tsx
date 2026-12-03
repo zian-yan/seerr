@@ -142,7 +142,6 @@ const MediaSlider = ({
               userScore={title.voteAverage}
               year={title.releaseDate}
               mediaType={title.mediaType}
-              inProgress={(title.mediaInfo?.downloadStatus ?? []).length > 0}
             />
           );
         case 'tv':
@@ -158,7 +157,6 @@ const MediaSlider = ({
               userScore={title.voteAverage}
               year={title.firstAirDate}
               mediaType={title.mediaType}
-              inProgress={(title.mediaInfo?.downloadStatus ?? []).length > 0}
             />
           );
         case 'person':

@@ -1,4 +1,3 @@
-import IMDBRadarrProxy from '@server/api/rating/imdbRadarrProxy';
 import RottenTomatoes from '@server/api/rating/rottentomatoes';
 import { type RatingResponse } from '@server/api/ratings';
 import TheMovieDb from '@server/api/themoviedb';
@@ -191,12 +190,11 @@ movieRoutes.get('/:id/ratings', async (req, res, next) => {
 });
 
 /**
- * Endpoint combining RottenTomatoes and IMDB
+ * Endpoint returning RottenTomatoes ratings
  */
 movieRoutes.get('/:id/ratingscombined', async (req, res, next) => {
   const tmdb = new TheMovieDb();
   const rtapi = new RottenTomatoes();
-  const imdbApi = new IMDBRadarrProxy();
 
   try {
     const movie = await tmdb.getMovie({
@@ -208,22 +206,14 @@ movieRoutes.get('/:id/ratingscombined', async (req, res, next) => {
       Number(movie.release_date.slice(0, 4))
     );
 
-    let imdbRatings;
-    if (movie.imdb_id) {
-      imdbRatings = await imdbApi.getMovieRatings(movie.imdb_id);
-    }
-
-    if (!rtratings && !imdbRatings) {
+    if (!rtratings) {
       return next({
         status: 404,
         message: 'No ratings found.',
       });
     }
 
-    const ratings: RatingResponse = {
-      ...(rtratings ? { rt: rtratings } : {}),
-      ...(imdbRatings ? { imdb: imdbRatings } : {}),
-    };
+    const ratings: RatingResponse = { rt: rtratings };
 
     return res.status(200).json(ratings);
   } catch (e) {

@@ -25,7 +25,6 @@ import {
   RelationCount,
   UpdateDateColumn,
 } from 'typeorm';
-import Issue from './Issue';
 import { MediaRequest } from './MediaRequest';
 import SeasonRequest from './SeasonRequest';
 import { UserPushSubscription } from './UserPushSubscription';
@@ -145,9 +144,6 @@ export class User {
 
   @OneToMany(() => UserPushSubscription, (pushSub) => pushSub.user)
   public pushSubscriptions: UserPushSubscription[];
-
-  @OneToMany(() => Issue, (issue) => issue.createdBy, { cascade: true })
-  public createdIssues: Issue[];
 
   @DbAwareColumn({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
   public createdAt: Date;

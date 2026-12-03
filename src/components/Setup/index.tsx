@@ -1,6 +1,5 @@
 import EmbyLogo from '@app/assets/services/emby.svg';
 import JellyfinLogo from '@app/assets/services/jellyfin.svg';
-import PlexLogo from '@app/assets/services/plex.svg';
 import AppDataWarning from '@app/components/AppDataWarning';
 import Alert from '@app/components/Common/Alert';
 import Button from '@app/components/Common/Button';
@@ -8,8 +7,6 @@ import ImageFader from '@app/components/Common/ImageFader';
 import PageTitle from '@app/components/Common/PageTitle';
 import LanguagePicker from '@app/components/Layout/LanguagePicker';
 import SettingsJellyfin from '@app/components/Settings/SettingsJellyfin';
-import SettingsPlex from '@app/components/Settings/SettingsPlex';
-import SettingsServices from '@app/components/Settings/SettingsServices';
 import SetupSteps from '@app/components/Setup/SetupSteps';
 import useLocale from '@app/hooks/useLocale';
 import useSettings from '@app/hooks/useSettings';
@@ -28,7 +25,6 @@ const messages = defineMessages('components.Setup', {
   welcome: 'Welcome to Seerr',
   subtitle: 'Get started by choosing your media server',
   configjellyfin: 'Configure Jellyfin',
-  configplex: 'Configure Plex',
   configemby: 'Configure Emby',
   setup: 'Setup',
   finish: 'Finish Setup',
@@ -37,7 +33,6 @@ const messages = defineMessages('components.Setup', {
   servertype: 'Choose Server Type',
   signin: 'Sign In',
   configuremediaserver: 'Configure Media Server',
-  configureservices: 'Configure Services',
   librarieserror:
     'Unable to load libraries from your media server. Check that it is reachable and still configured correctly.',
 });
@@ -68,10 +63,11 @@ const Setup = () => {
     }
   };
 
-  const mediaServerSettingsEndpoint: Record<MediaServerType, string | null> = {
+  const mediaServerSettingsEndpoint: Partial<
+    Record<MediaServerType, string | null>
+  > = {
     [MediaServerType.JELLYFIN]: '/api/v1/settings/jellyfin',
     [MediaServerType.EMBY]: '/api/v1/settings/jellyfin',
-    [MediaServerType.PLEX]: '/api/v1/settings/plex',
     [MediaServerType.NOT_CONFIGURED]: null,
   };
 
@@ -155,11 +151,6 @@ const Setup = () => {
               description={intl.formatMessage(messages.configuremediaserver)}
               active={currentStep === 3}
               completed={currentStep > 3}
-            />
-            <SetupSteps
-              stepNumber={4}
-              description={intl.formatMessage(messages.configureservices)}
-              active={currentStep === 4}
               isLastStep
             />
           </ul>
@@ -173,7 +164,7 @@ const Setup = () => {
               <div className="mb-2 flex justify-center pb-6 text-sm">
                 {intl.formatMessage(messages.subtitle)}
               </div>
-              <div className="grid grid-cols-3">
+              <div className="grid grid-cols-2">
                 <div className="flex flex-col divide-y divide-gray-600 rounded-l border border-gray-600 py-2">
                   <div className="mb-2 flex flex-1 items-center justify-center px-2 py-2">
                     <JellyfinLogo className="h-10" />
@@ -187,22 +178,6 @@ const Setup = () => {
                       className="button-md relative z-10 inline-flex h-full w-full items-center justify-center rounded-md border border-gray-600 bg-transparent px-4 py-2 text-sm font-medium leading-5 text-white transition duration-150 ease-in-out hover:z-20 hover:border-gray-200 focus:z-20 focus:border-gray-100 focus:outline-none active:border-gray-100"
                     >
                       {intl.formatMessage(messages.configjellyfin)}
-                    </button>
-                  </div>
-                </div>
-                <div className="flex flex-col divide-y divide-gray-600 border-y border-gray-600 py-2">
-                  <div className="mb-2 flex flex-1 items-center justify-center px-2 py-2">
-                    <PlexLogo className="h-8" />
-                  </div>
-                  <div className="px-2 pt-2">
-                    <button
-                      onClick={() => {
-                        setMediaServerType(MediaServerType.PLEX);
-                        setCurrentStep(2);
-                      }}
-                      className="button-md relative z-10 inline-flex h-full w-full items-center justify-center rounded-md border border-gray-600 bg-transparent px-4 py-2 text-sm font-medium leading-5 text-white transition duration-150 ease-in-out hover:z-20 hover:border-gray-200 focus:z-20 focus:border-gray-100 focus:outline-none active:border-gray-100"
-                    >
-                      {intl.formatMessage(messages.configplex)}
                     </button>
                   </div>
                 </div>
@@ -243,36 +218,14 @@ const Setup = () => {
                   type="error"
                 />
               )}
-              {mediaServerType === MediaServerType.PLEX ? (
-                <SettingsPlex isSetupSettings />
-              ) : (
-                <SettingsJellyfin isSetupSettings />
-              )}
+              <SettingsJellyfin isSetupSettings />
               <div className="actions">
                 <div className="flex justify-end">
                   <span className="ml-3 inline-flex rounded-md shadow-sm">
                     <Button
                       buttonType="primary"
-                      disabled={!mediaServerSettingsComplete}
-                      onClick={() => setCurrentStep(4)}
-                    >
-                      {intl.formatMessage(messages.continue)}
-                    </Button>
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-          {currentStep === 4 && (
-            <div>
-              <SettingsServices />
-              <div className="actions">
-                <div className="flex justify-end">
-                  <span className="ml-3 inline-flex rounded-md shadow-sm">
-                    <Button
-                      buttonType="primary"
+                      disabled={!mediaServerSettingsComplete || isUpdating}
                       onClick={() => finishSetup()}
-                      disabled={isUpdating}
                     >
                       {isUpdating
                         ? intl.formatMessage(messages.finishing)

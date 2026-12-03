@@ -1,7 +1,5 @@
 import Alert from '@app/components/Common/Alert';
 import Modal from '@app/components/Common/Modal';
-import type { RequestOverrides } from '@app/components/RequestModal/AdvancedRequester';
-import AdvancedRequester from '@app/components/RequestModal/AdvancedRequester';
 import QuotaDisplay from '@app/components/RequestModal/QuotaDisplay';
 import useToasts from '@app/hooks/useToasts';
 import { useUser } from '@app/hooks/useUser';
@@ -55,8 +53,6 @@ const MovieRequestModal = ({
   is4k = false,
 }: RequestModalProps) => {
   const [isUpdating, setIsUpdating] = useState(false);
-  const [requestOverrides, setRequestOverrides] =
-    useState<RequestOverrides | null>(null);
   const { addToast } = useToasts();
   const { data, error } = useSWR<MovieDetails>(`/api/v1/movie/${tmdbId}`, {
     revalidateOnMount: true,
@@ -64,10 +60,7 @@ const MovieRequestModal = ({
   const intl = useIntl();
   const { user, hasPermission } = useUser();
   const { data: quota } = useSWR<QuotaResponse>(
-    user &&
-      (!requestOverrides?.user?.id || hasPermission(Permission.MANAGE_USERS))
-      ? `/api/v1/user/${requestOverrides?.user?.id ?? user.id}/quota`
-      : null
+    user ? `/api/v1/user/${user.id}/quota` : null
   );
 
   useEffect(() => {
@@ -80,22 +73,10 @@ const MovieRequestModal = ({
     setIsUpdating(true);
 
     try {
-      let overrideParams = {};
-      if (requestOverrides) {
-        overrideParams = {
-          serverId: requestOverrides.server,
-          profileId: requestOverrides.profile,
-          rootFolder: requestOverrides.folder,
-          userId: requestOverrides.user?.id,
-          tags: requestOverrides.tags,
-        };
-      }
       const response = await axios.post<MediaRequest>('/api/v1/request', {
         mediaId: data?.id,
         mediaType: 'movie',
         is4k,
-        ignoreQuota: requestOverrides?.ignoreQuota,
-        ...overrideParams,
       });
       mutate('/api/v1/request?filter=all&take=10&sort=modified&skip=0');
       mutate('/api/v1/request/count');
@@ -134,7 +115,6 @@ const MovieRequestModal = ({
       setIsUpdating(false);
     }
   }, [
-    requestOverrides,
     data?.id,
     data?.title,
     is4k,
@@ -179,11 +159,6 @@ const MovieRequestModal = ({
     try {
       await axios.put(`/api/v1/request/${editRequest?.id}`, {
         mediaType: 'movie',
-        serverId: requestOverrides?.server,
-        profileId: requestOverrides?.profile,
-        rootFolder: requestOverrides?.folder,
-        userId: requestOverrides?.user?.id,
-        tags: requestOverrides?.tags,
       });
 
       if (alsoApproveRequest) {
@@ -285,27 +260,6 @@ const MovieRequestModal = ({
           : intl.formatMessage(messages.requestfrom, {
               username: editRequest.requestedBy.displayName,
             })}
-        {hasPermission(
-          [Permission.REQUEST_ADVANCED, Permission.MANAGE_REQUESTS],
-          { type: 'or' }
-        ) && (
-          <AdvancedRequester
-            type="movie"
-            tmdbId={tmdbId}
-            is4k={is4k}
-            requestUser={editRequest.requestedBy}
-            requestId={editRequest.id}
-            defaultOverrides={{
-              folder: editRequest.rootFolder,
-              profile: editRequest.profileId,
-              server: editRequest.serverId,
-              tags: editRequest.tags,
-            }}
-            onChange={(overrides) => {
-              setRequestOverrides(overrides);
-            }}
-          />
-        )}
       </Modal>
     );
   }
@@ -325,10 +279,7 @@ const MovieRequestModal = ({
       backgroundClickable
       onCancel={onCancel}
       onOk={sendRequest}
-      okDisabled={
-        isUpdating ||
-        (quota?.movie.restricted && !requestOverrides?.ignoreQuota)
-      }
+      okDisabled={isUpdating || !!quota?.movie.restricted}
       title={intl.formatMessage(
         is4k ? messages.requestmovie4ktitle : messages.requestmovietitle
       )}
@@ -352,29 +303,7 @@ const MovieRequestModal = ({
         </div>
       )}
       {(quota?.movie.limit ?? 0) > 0 && (
-        <QuotaDisplay
-          mediaType="movie"
-          quota={quota?.movie}
-          userOverride={
-            requestOverrides?.user && requestOverrides.user.id !== user?.id
-              ? requestOverrides?.user?.id
-              : undefined
-          }
-        />
-      )}
-      {hasPermission(
-        [Permission.REQUEST_ADVANCED, Permission.MANAGE_REQUESTS],
-        { type: 'or' }
-      ) && (
-        <AdvancedRequester
-          tmdbId={tmdbId}
-          type="movie"
-          is4k={is4k}
-          quota={quota}
-          onChange={(overrides) => {
-            setRequestOverrides(overrides);
-          }}
-        />
+        <QuotaDisplay mediaType="movie" quota={quota?.movie} />
       )}
     </Modal>
   );

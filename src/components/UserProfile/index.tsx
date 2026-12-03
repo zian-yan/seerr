@@ -14,7 +14,6 @@ import type { WatchlistResponse } from '@server/interfaces/api/discoverInterface
 import type {
   QuotaResponse,
   UserRequestsResponse,
-  UserWatchDataResponse,
 } from '@server/interfaces/api/userInterfaces';
 import type { MovieDetails } from '@server/models/Movie';
 import type { TvDetails } from '@server/models/Tv';
@@ -73,14 +72,6 @@ const UserProfile = () => {
       ? `/api/v1/user/${user.id}/quota`
       : null
   );
-  const { data: watchData, error: watchDataError } =
-    useSWR<UserWatchDataResponse>(
-      user?.userType === UserType.PLEX &&
-        (user.id === currentUser?.id || currentHasPermission(Permission.ADMIN))
-        ? `/api/v1/user/${user.id}/watch_data`
-        : null
-    );
-
   const { data: watchlistItems, error: watchlistError } =
     useSWR<WatchlistResponse>(
       user?.id === currentUser?.id ||
@@ -369,32 +360,6 @@ const UserProfile = () => {
                   id={item.tmdbId}
                   key={`watchlist-slider-item-${item.ratingKey}`}
                   tmdbId={item.tmdbId}
-                  type={item.mediaType}
-                />
-              ))}
-            />
-          </>
-        )}
-      {user.userType === UserType.PLEX &&
-        (user.id === currentUser?.id ||
-          currentHasPermission(Permission.ADMIN)) &&
-        (!watchData || !!watchData.recentlyWatched?.length) &&
-        !watchDataError && (
-          <>
-            <div className="slider-header">
-              <div className="slider-title">
-                <span>{intl.formatMessage(messages.recentlywatched)}</span>
-              </div>
-            </div>
-            <Slider
-              sliderKey="media"
-              isLoading={!watchData}
-              items={watchData?.recentlyWatched?.map((item) => (
-                <TmdbTitleCard
-                  key={`media-slider-item-${item.id}`}
-                  id={item.id}
-                  tmdbId={item.tmdbId}
-                  tvdbId={item.tvdbId}
                   type={item.mediaType}
                 />
               ))}

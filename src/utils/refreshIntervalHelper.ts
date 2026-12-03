@@ -1,63 +1,39 @@
 import { MediaStatus } from '@server/constants/media';
 import type Media from '@server/entity/Media';
-import type { DownloadingItem } from '@server/lib/downloadtracker';
 
+/**
+ * Download tracking no longer exists, so callers that still ask for a
+ * download status always get an empty list. Kept as an exported helper to
+ * avoid touching every caller signature at once.
+ */
 export const getRequestDownloadStatus = (
-  downloadStatus: DownloadingItem[] | undefined,
-  seasonNumbers: number[]
-): DownloadingItem[] => {
-  const items = downloadStatus ?? [];
+  _downloadStatus: unknown[] | undefined,
+  _seasonNumbers: number[]
+): unknown[] => [];
 
-  if (!seasonNumbers.length) {
-    return items;
-  }
-
-  return items.filter(
-    (item) => item.episode && seasonNumbers.includes(item.episode.seasonNumber)
-  );
-};
-
+/**
+ * Requests used to poll aggressively while a download was in flight. Now the
+ * only thing worth polling is a media row that is still PROCESSING, because a
+ * background library scan may flip it to available at any moment.
+ */
 export const refreshIntervalHelper = (
-  downloadItem: {
-    downloadStatus: DownloadingItem[] | undefined;
-    downloadStatus4k: DownloadingItem[] | undefined;
+  _item: {
+    downloadStatus?: unknown[] | undefined;
+    downloadStatus4k?: unknown[] | undefined;
   },
-  timer: number
-) => {
-  if (
-    (downloadItem.downloadStatus ?? []).length > 0 ||
-    (downloadItem.downloadStatus4k ?? []).length > 0
-  ) {
-    return timer;
-  } else {
-    return 0;
-  }
-};
+  _timer: number
+) => 0;
 
 export const mediaRefreshInterval = (
   media: Media | undefined,
-  sawDownload: { current: boolean },
+  _sawDownload: { current: boolean },
   timer: number
 ) => {
-  if (
-    refreshIntervalHelper(
-      {
-        downloadStatus: media?.downloadStatus,
-        downloadStatus4k: media?.downloadStatus4k,
-      },
-      timer
-    )
-  ) {
-    sawDownload.current = true;
-    return timer;
-  }
-
-  // The queue empties before the media turns available, and briefly on every sync reset
   const processing = [media, ...(media?.seasons ?? [])].some(
     (item) =>
       item?.status === MediaStatus.PROCESSING ||
       item?.status4k === MediaStatus.PROCESSING
   );
 
-  return sawDownload.current && processing ? timer : 0;
+  return processing ? timer : 0;
 };

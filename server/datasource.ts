@@ -1,10 +1,7 @@
-import { Blocklist } from '@server/entity/Blocklist';
+import AuditLog from '@server/entity/AuditLog';
 import DiscoverSlider from '@server/entity/DiscoverSlider';
-import Issue from '@server/entity/Issue';
-import IssueComment from '@server/entity/IssueComment';
 import Media from '@server/entity/Media';
 import { MediaRequest } from '@server/entity/MediaRequest';
-import OverrideRule from '@server/entity/OverrideRule';
 import Season from '@server/entity/Season';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { Session } from '@server/entity/Session';
@@ -12,8 +9,6 @@ import { User } from '@server/entity/User';
 import { UserPushSubscription } from '@server/entity/UserPushSubscription';
 import { UserSettings } from '@server/entity/UserSettings';
 import { Watchlist } from '@server/entity/Watchlist';
-import { IssueCommentSubscriber } from '@server/subscriber/IssueCommentSubscriber';
-import { IssueSubscriber } from '@server/subscriber/IssueSubscriber';
 import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { MediaSubscriber } from '@server/subscriber/MediaSubscriber';
 import { isPgsql } from '@server/utils/dbType';
@@ -25,13 +20,10 @@ import { DataSource } from 'typeorm';
 const DB_SSL_PREFIX = 'DB_SSL_';
 
 const entities = [
-  Blocklist,
+  AuditLog,
   DiscoverSlider,
-  Issue,
-  IssueComment,
   Media,
   MediaRequest,
-  OverrideRule,
   Season,
   SeasonRequest,
   Session,
@@ -41,12 +33,7 @@ const entities = [
   Watchlist,
 ];
 
-const subscribers = [
-  IssueCommentSubscriber,
-  IssueSubscriber,
-  MediaRequestSubscriber,
-  MediaSubscriber,
-];
+const subscribers = [MediaRequestSubscriber, MediaSubscriber];
 
 function boolFromEnv(envVar: string, defaultVal = false) {
   if (process.env[envVar]) {
@@ -59,7 +46,10 @@ function intFromEnv(envVar: string, defaultVal?: number): number | undefined {
   const val = process.env[envVar];
   if (val) {
     const parsed = parseInt(val, 10);
-    return isNaN(parsed) ? defaultVal : parsed;
+    if (isNaN(parsed)) {
+      return defaultVal;
+    }
+    return parsed;
   }
   return defaultVal;
 }

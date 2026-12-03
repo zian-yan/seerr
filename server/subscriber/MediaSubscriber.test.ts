@@ -16,7 +16,6 @@ import Media from '@server/entity/Media';
 import { MediaRequest } from '@server/entity/MediaRequest';
 import SeasonRequest from '@server/entity/SeasonRequest';
 import { User } from '@server/entity/User';
-import { MediaRequestSubscriber } from '@server/subscriber/MediaRequestSubscriber';
 import { setupTestDb } from '@server/test/db';
 
 Object.defineProperty(TheMovieDb.prototype, 'getMovie', {
@@ -40,7 +39,7 @@ Object.defineProperty(TheMovieDb.prototype, 'getTvShow', {
 setupTestDb();
 
 describe('MediaSubscriber', () => {
-  it('completes a pending request without sending it to Radarr when the media becomes available', async (t) => {
+  it('completes a pending request when the media becomes available', async (t) => {
     const mediaRepo = getRepository(Media);
     const requestRepo = getRepository(MediaRequest);
 
@@ -67,21 +66,11 @@ describe('MediaSubscriber', () => {
       })
     );
 
-    const sentStatuses: MediaRequestStatus[] = [];
-    t.mock.method(
-      MediaRequestSubscriber.prototype,
-      'sendToRadarr',
-      async (entity: MediaRequest) => {
-        sentStatuses.push(entity.status);
-      }
-    );
     t.mock.method(MediaRequest, 'sendNotification', async () => undefined);
 
     const current = await mediaRepo.findOneOrFail({ where: { id: media.id } });
     current.status = MediaStatus.AVAILABLE;
     await mediaRepo.save(current);
-
-    assert.ok(!sentStatuses.includes(MediaRequestStatus.APPROVED));
 
     const persisted = await requestRepo.findOneOrFail({
       where: { id: pending.id },
@@ -126,11 +115,6 @@ describe('MediaSubscriber', () => {
       })
     );
 
-    t.mock.method(
-      MediaRequestSubscriber.prototype,
-      'sendToSonarr',
-      async () => undefined
-    );
     t.mock.method(MediaRequest, 'sendNotification', async () => undefined);
 
     const current = await mediaRepo.findOneOrFail({ where: { id: media.id } });

@@ -1,4 +1,3 @@
-import BlocklistModal from '@app/components/BlocklistModal';
 import Button from '@app/components/Common/Button';
 import ButtonWithDropdown from '@app/components/Common/ButtonWithDropdown';
 import CachedImage from '@app/components/Common/CachedImage';
@@ -51,22 +50,7 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
   const { hasPermission } = useUser();
   const [requestModal, setRequestModal] = useState(false);
   const [is4k, setIs4k] = useState(false);
-  const [showBlocklistModal, setShowBlocklistModal] = useState(false);
-  const [isBlocklistUpdating, setIsBlocklistUpdating] = useState(false);
   const { addToast } = useToasts();
-
-  const returnCollectionDownloadItems = (data: Collection | undefined) => {
-    const [downloadStatus, downloadStatus4k] = [
-      data?.parts.flatMap((item) =>
-        item.mediaInfo?.downloadStatus ? item.mediaInfo?.downloadStatus : []
-      ),
-      data?.parts.flatMap((item) =>
-        item.mediaInfo?.downloadStatus4k ? item.mediaInfo?.downloadStatus4k : []
-      ),
-    ];
-
-    return { downloadStatus, downloadStatus4k };
-  };
 
   const {
     data,
@@ -75,87 +59,16 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
   } = useSWR<Collection>(`/api/v1/collection/${router.query.collectionId}`, {
     fallbackData: collection,
     revalidateOnMount: true,
-    refreshInterval: refreshIntervalHelper(
-      returnCollectionDownloadItems(collection),
-      15000
-    ),
+    // Poll while any part is still being handled offline.
+    refreshInterval: collection?.parts.some(
+      (part) => part.mediaInfo?.status === MediaStatus.PROCESSING
+    )
+      ? 15000
+      : 0,
   });
 
   const { data: genres } =
     useSWR<{ id: number; name: string }[]>(`/api/v1/genres/movie`);
-
-  const onClickHideItemBtn = async (): Promise<void> => {
-    setIsBlocklistUpdating(true);
-
-    try {
-      await axios.post(`/api/v1/blocklist/collection/${data?.id}`);
-
-      addToast(
-        <span>
-          {intl.formatMessage(globalMessages.blocklistSuccess, {
-            title: data?.name,
-            strong: (msg: React.ReactNode) => <strong>{msg}</strong>,
-          })}
-        </span>,
-        { appearance: 'success', autoDismiss: true }
-      );
-
-      revalidate();
-    } catch {
-      addToast(intl.formatMessage(globalMessages.blocklistError), {
-        appearance: 'error',
-        autoDismiss: true,
-      });
-    }
-
-    setIsBlocklistUpdating(false);
-    setShowBlocklistModal(false);
-  };
-
-  const onClickUnblocklistBtn = async (): Promise<void> => {
-    if (!data) return;
-
-    setIsBlocklistUpdating(true);
-
-    try {
-      await axios.delete(`/api/v1/blocklist/collection/${data.id}`);
-
-      addToast(
-        <span>
-          {intl.formatMessage(globalMessages.removeFromBlocklistSuccess, {
-            title: data.name,
-            strong: (msg: React.ReactNode) => <strong>{msg}</strong>,
-          })}
-        </span>,
-        { appearance: 'success', autoDismiss: true }
-      );
-
-      revalidate();
-    } catch {
-      addToast(intl.formatMessage(globalMessages.blocklistError), {
-        appearance: 'error',
-        autoDismiss: true,
-      });
-    }
-
-    setIsBlocklistUpdating(false);
-  };
-
-  const [downloadStatus, downloadStatus4k] = useMemo(() => {
-    const downloadItems = returnCollectionDownloadItems(data);
-    return [downloadItems.downloadStatus, downloadItems.downloadStatus4k];
-  }, [data]);
-
-  const [titles, titles4k] = useMemo(() => {
-    return [
-      data?.parts
-        .filter((media) => (media.mediaInfo?.downloadStatus ?? []).length > 0)
-        .map((title) => title.title),
-      data?.parts
-        .filter((media) => (media.mediaInfo?.downloadStatus4k ?? []).length > 0)
-        .map((title) => title.title),
-    ];
-  }, [data?.parts]);
 
   if (!data && !error) {
     return <LoadingSpinner />;
@@ -168,17 +81,7 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
   let collectionStatus = MediaStatus.UNKNOWN;
   let collectionStatus4k = MediaStatus.UNKNOWN;
 
-  const blocklistedParts = data.parts.filter(
-    (part) =>
-      part.mediaInfo && part.mediaInfo.status === MediaStatus.BLOCKLISTED
-  );
-  const isCollectionBlocklisted = blocklistedParts.length > 0;
-  const isCollectionPartiallyBlocklisted =
-    blocklistedParts.length > 0 && blocklistedParts.length < data.parts.length;
-
-  if (isCollectionBlocklisted) {
-    collectionStatus = MediaStatus.BLOCKLISTED;
-  } else if (
+  if (
     data.parts.length > 0 &&
     data.parts.every(
       (part) =>
@@ -234,11 +137,6 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
         part.mediaInfo.status4k === MediaStatus.DELETED ||
         part.mediaInfo.status4k === MediaStatus.UNKNOWN
     ).length > 0;
-
-  const blocklistVisibility = hasPermission(
-    [Permission.MANAGE_BLOCKLIST, Permission.VIEW_BLOCKLIST],
-    { type: 'or' }
-  );
 
   const collectionAttributes: React.ReactNode[] = [];
 
@@ -314,15 +212,6 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
         }}
         onCancel={() => setRequestModal(false)}
       />
-      <BlocklistModal
-        tmdbId={data.id}
-        type="collection"
-        show={showBlocklistModal}
-        onCancel={() => setShowBlocklistModal(false)}
-        onComplete={onClickHideItemBtn}
-        isUpdating={isBlocklistUpdating}
-      />
-
       <div className="media-header">
         <div className="media-poster">
           <CachedImage
@@ -342,19 +231,7 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
         </div>
         <div className="media-title">
           <div className="media-status">
-            <StatusBadge
-              status={collectionStatus}
-              downloadItem={downloadStatus}
-              title={titles}
-              statusLabelOverride={
-                isCollectionPartiallyBlocklisted
-                  ? intl.formatMessage(globalMessages.partiallyblocklisted)
-                  : undefined
-              }
-              inProgress={data.parts.some(
-                (part) => (part.mediaInfo?.downloadStatus ?? []).length > 0
-              )}
-            />
+            <StatusBadge status={collectionStatus} />
             {settings.currentSettings.movie4kEnabled &&
               hasPermission(
                 [Permission.REQUEST_4K, Permission.REQUEST_4K_MOVIE],
@@ -362,16 +239,7 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
                   type: 'or',
                 }
               ) && (
-                <StatusBadge
-                  status={collectionStatus4k}
-                  downloadItem={downloadStatus4k}
-                  title={titles4k}
-                  is4k
-                  inProgress={data.parts.some(
-                    (part) =>
-                      (part.mediaInfo?.downloadStatus4k ?? []).length > 0
-                  )}
-                />
+                <StatusBadge status={collectionStatus4k} is4k />
               )}
           </div>
           <h1>{data.name}</h1>
@@ -389,48 +257,6 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
           </span>
         </div>
         <div className="media-actions">
-          {hasPermission([Permission.MANAGE_BLOCKLIST], { type: 'or' }) &&
-            (isCollectionBlocklisted ? (
-              <Tooltip
-                content={
-                  blocklistedParts.length === data.parts.length
-                    ? intl.formatMessage(globalMessages.removefromBlocklist)
-                    : intl.formatMessage(
-                        messages.removefromblocklistpartialcount,
-                        {
-                          removeLabel: intl.formatMessage(
-                            globalMessages.removefromBlocklist
-                          ),
-                          count: blocklistedParts.length,
-                        }
-                      )
-                }
-              >
-                <Button
-                  buttonType="ghost"
-                  className="z-40 mr-2"
-                  buttonSize="md"
-                  onClick={onClickUnblocklistBtn}
-                  disabled={isBlocklistUpdating}
-                >
-                  <EyeIcon />
-                </Button>
-              </Tooltip>
-            ) : (
-              <Tooltip
-                content={intl.formatMessage(globalMessages.addToBlocklist)}
-              >
-                <Button
-                  buttonType="ghost"
-                  className="z-40 mr-2"
-                  buttonSize="md"
-                  onClick={() => setShowBlocklistModal(true)}
-                  disabled={isBlocklistUpdating}
-                >
-                  <EyeSlashIcon />
-                </Button>
-              </Tooltip>
-            ))}
           {(hasRequestable || hasRequestable4k) && (
             <ButtonWithDropdown
               buttonType="primary"
@@ -486,14 +312,7 @@ const CollectionDetails = ({ collection }: CollectionDetailsProps) => {
         sliderKey="collection-movies"
         isLoading={false}
         isEmpty={data.parts.length === 0}
-        items={data.parts
-          .filter((title) => {
-            if (!blocklistVisibility) {
-              return title.mediaInfo?.status !== MediaStatus.BLOCKLISTED;
-            }
-            return title;
-          })
-          .map((title) => (
+        items={data.parts.map((title) => (
             <TitleCard
               key={`collection-movie-${title.id}`}
               id={title.id}

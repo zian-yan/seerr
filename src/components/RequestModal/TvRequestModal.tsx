@@ -1,16 +1,13 @@
 import Alert from '@app/components/Common/Alert';
 import Badge from '@app/components/Common/Badge';
 import Modal from '@app/components/Common/Modal';
-import type { RequestOverrides } from '@app/components/RequestModal/AdvancedRequester';
-import AdvancedRequester from '@app/components/RequestModal/AdvancedRequester';
+
 import QuotaDisplay from '@app/components/RequestModal/QuotaDisplay';
-import SearchByNameModal from '@app/components/RequestModal/SearchByNameModal';
 import useSettings from '@app/hooks/useSettings';
 import useToasts from '@app/hooks/useToasts';
 import { useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
-import { ANIME_KEYWORD_ID } from '@server/api/themoviedb/constants';
 import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 import type { MediaRequest } from '@server/entity/MediaRequest';
 import type SeasonRequest from '@server/entity/SeasonRequest';
@@ -77,24 +74,13 @@ const TvRequestModal = ({
     (season) => season.seasonNumber
   );
   const { data, error } = useSWR<TvDetails>(`/api/v1/tv/${tmdbId}`);
-  const [requestOverrides, setRequestOverrides] =
-    useState<RequestOverrides | null>(null);
   const [selectedSeasons, setSelectedSeasons] = useState<number[]>(
     editRequest ? editingSeasons : []
   );
   const intl = useIntl();
   const { user, hasPermission } = useUser();
-  const [searchModal, setSearchModal] = useState<{
-    show: boolean;
-  }>({
-    show: true,
-  });
-  const [tvdbId, setTvdbId] = useState<number | undefined>(undefined);
   const { data: quota } = useSWR<QuotaResponse>(
-    user &&
-      (!requestOverrides?.user?.id || hasPermission(Permission.MANAGE_USERS))
-      ? `/api/v1/user/${requestOverrides?.user?.id ?? user.id}/quota`
-      : null
+    user ? `/api/v1/user/${user.id}/quota` : null
   );
 
   const currentlyRemaining =
@@ -116,12 +102,6 @@ const TvRequestModal = ({
       if (selectedSeasons.length > 0) {
         const response = await axios.put(`/api/v1/request/${editRequest.id}`, {
           mediaType: 'tv',
-          serverId: requestOverrides?.server,
-          profileId: requestOverrides?.profile,
-          rootFolder: requestOverrides?.folder,
-          languageProfileId: requestOverrides?.language,
-          userId: requestOverrides?.user?.id,
-          tags: requestOverrides?.tags,
           seasons: selectedSeasons.sort((a, b) => a - b),
         });
 
@@ -194,31 +174,18 @@ const TvRequestModal = ({
     }
 
     try {
-      let overrideParams = {};
-      if (requestOverrides) {
-        overrideParams = {
-          serverId: requestOverrides.server,
-          profileId: requestOverrides.profile,
-          rootFolder: requestOverrides.folder,
-          languageProfileId: requestOverrides.language,
-          userId: requestOverrides?.user?.id,
-          tags: requestOverrides.tags,
-        };
-      }
       const response = await axios.post<MediaRequest | { message: string }>(
         '/api/v1/request',
         {
           mediaId: data?.id,
-          tvdbId: tvdbId ?? data?.externalIds.tvdbId,
+          tvdbId: data?.externalIds.tvdbId,
           mediaType: 'tv',
           is4k,
-          ignoreQuota: requestOverrides?.ignoreQuota,
           seasons: settings.currentSettings.partialRequestsEnabled
             ? selectedSeasons.sort((a, b) => a - b)
             : getAllSeasons().filter(
                 (season) => !getAllRequestedSeasons().includes(season)
               ),
-          ...overrideParams,
         }
       );
       mutate('/api/v1/request?filter=all&take=10&sort=modified&skip=0');
@@ -396,24 +363,11 @@ const TvRequestModal = ({
 
   const isOwner = editRequest && editRequest.requestedBy.id === user?.id;
 
-  return data && !error && !data.externalIds.tvdbId && searchModal.show ? (
-    <SearchByNameModal
-      tvdbId={tvdbId}
-      setTvdbId={setTvdbId}
-      closeModal={() => setSearchModal({ show: false })}
-      onCancel={onCancel}
-      modalTitle={intl.formatMessage(
-        is4k ? messages.requestseries4ktitle : messages.requestseriestitle
-      )}
-      modalSubTitle={data.name}
-      tmdbId={tmdbId}
-      backdrop={`https://image.tmdb.org/t/p/w1920_and_h800_multi_faces/${data?.backdropPath}`}
-    />
-  ) : (
+  return (
     <Modal
       loading={!data && !error}
       backgroundClickable
-      onCancel={tvdbId ? () => setSearchModal({ show: true }) : onCancel}
+      onCancel={onCancel}
       onOk={() =>
         editRequest
           ? hasPermission(Permission.MANAGE_REQUESTS)
@@ -458,8 +412,7 @@ const TvRequestModal = ({
           ? false
           : !settings.currentSettings.partialRequestsEnabled &&
               quota?.tv.limit &&
-              unrequestedSeasons.length > quota.tv.limit &&
-              !requestOverrides?.ignoreQuota
+              unrequestedSeasons.length > quota.tv.limit
             ? true
             : unrequestedSeasons.length === 0 ||
               (settings.currentSettings.partialRequestsEnabled &&
@@ -478,9 +431,7 @@ const TvRequestModal = ({
       cancelText={
         editRequest
           ? intl.formatMessage(globalMessages.close)
-          : tvdbId
-            ? intl.formatMessage(globalMessages.back)
-            : intl.formatMessage(globalMessages.cancel)
+          : intl.formatMessage(globalMessages.cancel)
       }
       backdrop={`https://image.tmdb.org/t/p/w1920_and_h800_multi_faces/${data?.backdropPath}`}
     >
@@ -523,11 +474,7 @@ const TvRequestModal = ({
               ? 0
               : currentlyRemaining
           }
-          userOverride={
-            requestOverrides?.user && requestOverrides.user.id !== user?.id
-              ? requestOverrides?.user?.id
-              : undefined
-          }
+
           overLimit={
             !settings.currentSettings.partialRequestsEnabled &&
             unrequestedSeasons.length > (quota?.tv.remaining ?? 0)
@@ -734,34 +681,6 @@ const TvRequestModal = ({
           </div>
         </div>
       </div>
-      {hasPermission(
-        [Permission.REQUEST_ADVANCED, Permission.MANAGE_REQUESTS],
-        { type: 'or' }
-      ) && (
-        <AdvancedRequester
-          type="tv"
-          tmdbId={tmdbId}
-          is4k={is4k}
-          isAnime={data?.keywords.some(
-            (keyword) => keyword.id === ANIME_KEYWORD_ID
-          )}
-          quota={quota}
-          onChange={(overrides) => setRequestOverrides(overrides)}
-          requestUser={editRequest?.requestedBy}
-          requestId={editRequest?.id}
-          defaultOverrides={
-            editRequest
-              ? {
-                  folder: editRequest.rootFolder,
-                  profile: editRequest.profileId,
-                  server: editRequest.serverId,
-                  language: editRequest.languageProfileId,
-                  tags: editRequest.tags,
-                }
-              : undefined
-          }
-        />
-      )}
     </Modal>
   );
 };

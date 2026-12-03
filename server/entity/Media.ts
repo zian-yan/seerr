@@ -1,5 +1,3 @@
-import RadarrAPI from '@server/api/servarr/radarr';
-import SonarrAPI from '@server/api/servarr/sonarr';
 import {
   MediaRequestStatus,
   MediaStatus,
@@ -7,12 +5,8 @@ import {
 } from '@server/constants/media';
 import { MediaServerType } from '@server/constants/server';
 import { getRepository } from '@server/datasource';
-import { Blocklist } from '@server/entity/Blocklist';
 import type { User } from '@server/entity/User';
 import { Watchlist } from '@server/entity/Watchlist';
-import type { DownloadingItem } from '@server/lib/downloadtracker';
-import downloadTracker from '@server/lib/downloadtracker';
-import { Permission } from '@server/lib/permissions';
 import { getSettings } from '@server/lib/settings';
 import logger from '@server/logger';
 import { DbAwareColumn, resolveDbType } from '@server/utils/DbColumnHelper';
@@ -23,11 +17,9 @@ import {
   Entity,
   Index,
   OneToMany,
-  OneToOne,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import Issue from './Issue';
 import { MediaRequest } from './MediaRequest';
 import Season from './Season';
 
@@ -104,7 +96,7 @@ class Media {
     try {
       const media = await mediaRepository.findOne({
         where: { tmdbId: id, mediaType: mediaType },
-        relations: { requests: true, issues: true },
+        relations: { requests: true },
       });
 
       return media ?? undefined;
@@ -154,12 +146,6 @@ class Media {
   })
   public seasons: Season[];
 
-  @OneToMany(() => Issue, (issue) => issue.media, { cascade: true })
-  public issues: Issue[];
-
-  @OneToOne(() => Blocklist, (blocklist) => blocklist.media)
-  public blocklist: Promise<Blocklist>;
-
   @DbAwareColumn({ type: 'datetime', default: () => 'CURRENT_TIMESTAMP' })
   public createdAt: Date;
 
@@ -188,310 +174,56 @@ class Media {
   })
   public mediaAddedAt: Date;
 
-  @Column({ nullable: true, type: 'int' })
-  public serviceId?: number | null;
-
-  @Column({ nullable: true, type: 'int' })
-  public serviceId4k?: number | null;
-
-  @Column({ nullable: true, type: 'int' })
-  public externalServiceId?: number | null;
-
-  @Column({ nullable: true, type: 'int' })
-  public externalServiceId4k?: number | null;
-
-  @Column({ nullable: true, type: 'varchar' })
-  public externalServiceSlug?: string | null;
-
-  @Column({ nullable: true, type: 'varchar' })
-  public externalServiceSlug4k?: string | null;
-
-  @Column({ nullable: true, type: 'varchar' })
-  public ratingKey?: string | null;
-
-  @Column({ nullable: true, type: 'varchar' })
-  public ratingKey4k?: string | null;
-
-  @Column({
-    type: 'text',
-    nullable: true,
-    transformer: {
-      from: (value: string | null): string[] | null => {
-        if (value == null) {
-          return null;
-        }
-        try {
-          const parsed = JSON.parse(value);
-          return Array.isArray(parsed) ? parsed : null;
-        } catch {
-          return null;
-        }
-      },
-      to: (value: string[] | null): string | null =>
-        value == null ? null : JSON.stringify(value),
-    },
-  })
-  public plexRatingKeys?: string[] | null;
-
   @Column({ nullable: true, type: 'varchar' })
   public jellyfinMediaId?: string | null;
 
   @Column({ nullable: true, type: 'varchar' })
   public jellyfinMediaId4k?: string | null;
 
-  public serviceUrl?: string;
-  public serviceUrl4k?: string;
   public hasActiveRequest?: boolean;
-  public downloadStatus?: DownloadingItem[] = [];
-  public downloadStatus4k?: DownloadingItem[] = [];
 
   public mediaUrl?: string;
   public mediaUrl4k?: string;
-
-  public iOSPlexUrl?: string;
-  public iOSPlexUrl4k?: string;
-
-  public tautulliUrl?: string;
-  public tautulliUrl4k?: string;
 
   constructor(init?: Partial<Media>) {
     Object.assign(this, init);
   }
 
-  public addPlexRatingKey(ratingKey?: string | null): boolean {
-    if (!ratingKey) {
-      return false;
-    }
-
-    const keys = this.getPlexRatingKeys();
-    if (keys.includes(ratingKey)) {
-      if (this.plexRatingKeys != null) {
-        return false;
-      }
-      this.plexRatingKeys = keys;
-      return true;
-    }
-
-    this.plexRatingKeys = [...keys, ratingKey];
-    return true;
-  }
-
-  public getPlexRatingKeys(): string[] {
-    if (this.plexRatingKeys) {
-      return this.plexRatingKeys;
-    }
-
-    return [
-      ...new Set(
-        [this.ratingKey, this.ratingKey4k].filter((key): key is string => !!key)
-      ),
-    ];
-  }
-
   public resetServiceData(is4k?: boolean): void {
     if (is4k === undefined || !is4k) {
-      this.serviceId = null;
-      this.externalServiceId = null;
-      this.externalServiceSlug = null;
-      this.ratingKey = null;
       this.jellyfinMediaId = null;
     }
     if (is4k === undefined || is4k) {
-      this.serviceId4k = null;
-      this.externalServiceId4k = null;
-      this.externalServiceSlug4k = null;
-      this.ratingKey4k = null;
       this.jellyfinMediaId4k = null;
     }
-    if (is4k === undefined) {
-      this.plexRatingKeys = null;
-    }
   }
 
+  /**
+   * Builds the deep link to the item in Emby/Jellyfin. This replaces the
+   * former Plex deeplink builder - the media server is the only library
+   * integration left in the app.
+   */
   @AfterLoad()
-  public setPlexUrls(): void {
-    const { machineId, webAppUrl } = getSettings().plex;
-    const { externalUrl: tautulliUrl } = getSettings().tautulli;
+  public setMediaUrl(): void {
+    const pageName =
+      getSettings().main.mediaServerType === MediaServerType.EMBY
+        ? 'item'
+        : 'details';
+    const { serverId, externalHostname } = getSettings().jellyfin;
+    const jellyfinHost =
+      externalHostname && externalHostname.length > 0
+        ? externalHostname
+        : getHostname();
 
-    if (getSettings().main.mediaServerType == MediaServerType.PLEX) {
-      if (this.ratingKey) {
-        this.mediaUrl = `${
-          webAppUrl ? webAppUrl : 'https://app.plex.tv/desktop'
-        }#!/server/${machineId}/details?key=%2Flibrary%2Fmetadata%2F${
-          this.ratingKey
-        }`;
-
-        this.iOSPlexUrl = `plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F${this.ratingKey}&server=${machineId}`;
-
-        if (tautulliUrl) {
-          this.tautulliUrl = `${tautulliUrl}/info?rating_key=${this.ratingKey}`;
-        }
-      }
-
-      if (this.ratingKey4k) {
-        this.mediaUrl4k = `${
-          webAppUrl ? webAppUrl : 'https://app.plex.tv/desktop'
-        }#!/server/${machineId}/details?key=%2Flibrary%2Fmetadata%2F${
-          this.ratingKey4k
-        }`;
-
-        this.iOSPlexUrl4k = `plex://preplay/?metadataKey=%2Flibrary%2Fmetadata%2F${this.ratingKey4k}&server=${machineId}`;
-
-        if (tautulliUrl) {
-          this.tautulliUrl4k = `${tautulliUrl}/info?rating_key=${this.ratingKey4k}`;
-        }
-      }
-    } else {
-      const pageName =
-        getSettings().main.mediaServerType == MediaServerType.EMBY
-          ? 'item'
-          : 'details';
-      const { serverId, externalHostname } = getSettings().jellyfin;
-      const jellyfinHost =
-        externalHostname && externalHostname.length > 0
-          ? externalHostname
-          : getHostname();
-
-      if (this.jellyfinMediaId) {
-        this.mediaUrl = `${jellyfinHost}/web/index.html#!/${pageName}?id=${this.jellyfinMediaId}&context=home&serverId=${serverId}`;
-      }
-      if (this.jellyfinMediaId4k) {
-        this.mediaUrl4k = `${jellyfinHost}/web/index.html#!/${pageName}?id=${this.jellyfinMediaId4k}&context=home&serverId=${serverId}`;
-      }
+    if (this.jellyfinMediaId) {
+      this.mediaUrl = `${jellyfinHost}/web/index.html#!/${pageName}?id=${this.jellyfinMediaId}&context=home&serverId=${serverId}`;
     }
-  }
-
-  @AfterLoad()
-  public setServiceUrl(): void {
-    if (this.mediaType === MediaType.MOVIE) {
-      if (this.serviceId !== null && this.externalServiceSlug !== null) {
-        const settings = getSettings();
-        const server = settings.radarr.find(
-          (radarr) => radarr.id === this.serviceId
-        );
-
-        if (server) {
-          this.serviceUrl = server.externalUrl
-            ? `${server.externalUrl}/movie/${this.externalServiceSlug}`
-            : RadarrAPI.buildUrl(server, `/movie/${this.externalServiceSlug}`);
-        }
-      }
-
-      if (this.serviceId4k !== null && this.externalServiceSlug4k !== null) {
-        const settings = getSettings();
-        const server = settings.radarr.find(
-          (radarr) => radarr.id === this.serviceId4k
-        );
-
-        if (server) {
-          this.serviceUrl4k = server.externalUrl
-            ? `${server.externalUrl}/movie/${this.externalServiceSlug4k}`
-            : RadarrAPI.buildUrl(
-                server,
-                `/movie/${this.externalServiceSlug4k}`
-              );
-        }
-      }
-    }
-
-    if (this.mediaType === MediaType.TV) {
-      if (this.serviceId !== null && this.externalServiceSlug !== null) {
-        const settings = getSettings();
-        const server = settings.sonarr.find(
-          (sonarr) => sonarr.id === this.serviceId
-        );
-
-        if (server) {
-          this.serviceUrl = server.externalUrl
-            ? `${server.externalUrl}/series/${this.externalServiceSlug}`
-            : SonarrAPI.buildUrl(server, `/series/${this.externalServiceSlug}`);
-        }
-      }
-
-      if (this.serviceId4k !== null && this.externalServiceSlug4k !== null) {
-        const settings = getSettings();
-        const server = settings.sonarr.find(
-          (sonarr) => sonarr.id === this.serviceId4k
-        );
-
-        if (server) {
-          this.serviceUrl4k = server.externalUrl
-            ? `${server.externalUrl}/series/${this.externalServiceSlug4k}`
-            : SonarrAPI.buildUrl(
-                server,
-                `/series/${this.externalServiceSlug4k}`
-              );
-        }
-      }
-    }
-  }
-
-  @AfterLoad()
-  public getDownloadingItem(): void {
-    if (this.mediaType === MediaType.MOVIE) {
-      if (
-        this.externalServiceId !== undefined &&
-        this.externalServiceId !== null &&
-        this.serviceId !== undefined &&
-        this.serviceId !== null
-      ) {
-        this.downloadStatus = downloadTracker.getMovieProgress(
-          this.serviceId,
-          this.externalServiceId
-        );
-      }
-
-      if (
-        this.externalServiceId4k !== undefined &&
-        this.externalServiceId4k !== null &&
-        this.serviceId4k !== undefined &&
-        this.serviceId4k !== null
-      ) {
-        this.downloadStatus4k = downloadTracker.getMovieProgress(
-          this.serviceId4k,
-          this.externalServiceId4k
-        );
-      }
-    }
-
-    if (this.mediaType === MediaType.TV) {
-      if (
-        this.externalServiceId !== undefined &&
-        this.externalServiceId !== null &&
-        this.serviceId !== undefined &&
-        this.serviceId !== null
-      ) {
-        this.downloadStatus = downloadTracker.getSeriesProgress(
-          this.serviceId,
-          this.externalServiceId
-        );
-      }
-
-      if (
-        this.externalServiceId4k !== undefined &&
-        this.externalServiceId4k !== null &&
-        this.serviceId4k !== undefined &&
-        this.serviceId4k !== null
-      ) {
-        this.downloadStatus4k = downloadTracker.getSeriesProgress(
-          this.serviceId4k,
-          this.externalServiceId4k
-        );
-      }
+    if (this.jellyfinMediaId4k) {
+      this.mediaUrl4k = `${jellyfinHost}/web/index.html#!/${pageName}?id=${this.jellyfinMediaId4k}&context=home&serverId=${serverId}`;
     }
   }
 
   public filter(user?: User): Media {
-    const canViewIssues =
-      user?.hasPermission(
-        [
-          Permission.MANAGE_ISSUES,
-          Permission.VIEW_ISSUES,
-          Permission.CREATE_ISSUES,
-        ],
-        { type: 'or' }
-      ) ?? false;
-
     return {
       ...this,
       requests: (this.requests ?? []).map((request) => ({
@@ -499,17 +231,6 @@ class Media {
         requestedBy: request.requestedBy?.filter(),
         modifiedBy: request.modifiedBy?.filter(),
       })),
-      // the detail pages call issues.filter() without a null check
-      issues: canViewIssues
-        ? (this.issues ?? []).map(
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            ({ comments, problemSeason, problemEpisode, ...issue }) => ({
-              ...issue,
-              createdBy: issue.createdBy?.filter(),
-              modifiedBy: issue.modifiedBy?.filter(),
-            })
-          )
-        : [],
     } as Media;
   }
 }

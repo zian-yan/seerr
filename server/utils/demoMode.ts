@@ -78,7 +78,7 @@ export async function initDemoData(server: Express): Promise<void> {
   });
   // Disable unlinking media servers
   server.post(
-    '/api/v1/user/:id/settings/linked-accounts/plex',
+    '/api/v1/user/:id/settings/linked-accounts/jellyfin',
     async (_, res) => {
       return res.status(204).send();
     }
