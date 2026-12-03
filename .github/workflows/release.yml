@@ -52,7 +52,27 @@ jobs:
           persist-credentials: false
 
       - name: Draft Release
-        run: gh release create ${GITHUB_REF_NAME} -t "Release ${GITHUB_REF_NAME}" -n "${RELEASE_BODY}" --draft
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # GitHub caps release bodies at 125k characters. The first release
+          # covers the whole history, so keep the head and link the remainder.
+          if [ "${#RELEASE_BODY}" -gt 120000 ]; then
+            {
+              printf '%s\n\n' "${RELEASE_BODY:0:120000}"
+              printf -- '---\n\n_Changelog truncated. See the [full commit history](https://github.com/%s/commits/%s)._\n' \
+                "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+            } > release-body.md
+          else
+            printf '%s\n' "$RELEASE_BODY" > release-body.md
+          fi
+
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" -F release-body.md
+          else
+            gh release create "$GITHUB_REF_NAME" --title "Release $GITHUB_REF_NAME" -F release-body.md --draft
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_BODY: ${{ needs.changelog.outputs.release_body }}
