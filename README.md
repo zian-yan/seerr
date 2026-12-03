@@ -53,10 +53,11 @@ The app listens on `http://localhost:5055`. On first launch the setup wizard ask
 
 ### Container image
 
-Images built by GitHub Actions are published **only** to GitHub Container Registry:
+Images are built and published **only** for tagged releases (`v*` tags), never from
+branch pushes:
 
 ```bash
-docker pull ghcr.io/zian-yan/seerr:latest      # newest build of develop
+docker pull ghcr.io/zian-yan/seerr:latest      # latest stable release
 docker pull ghcr.io/zian-yan/seerr:v1.0.0      # pinned release
 ```
 
