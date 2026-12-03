@@ -8,6 +8,7 @@ import useSettings from '@app/hooks/useSettings';
 import globalMessages from '@app/i18n/globalMessages';
 import ErrorPage from '@app/pages/_error';
 import defineMessages from '@app/utils/defineMessages';
+import { GITHUB_REPO_URL } from '@server/constants/repository';
 import type {
   SettingsAboutResponse,
   StatusResponse,
@@ -17,22 +18,21 @@ import useSWR from 'swr';
 
 const messages = defineMessages('components.Settings.SettingsAbout', {
   about: 'About',
-  aboutseerr: 'About Seerr',
+  aboutseerr: 'About This Repository',
   version: 'Version',
   totalmedia: 'Total Media',
   totalrequests: 'Total Requests',
-  gettingsupport: 'Getting Support',
-  githubdiscussions: 'GitHub Discussions',
+  gettingsupport: 'Repository',
+  githubissues: 'GitHub Issues',
   timezone: 'Time Zone',
   appDataPath: 'Data Directory',
-  supportseerr: 'Support Seerr',
-  contribute: 'Make a Contribution',
   documentation: 'Documentation',
+  sourcecode: 'Source Code',
   outofdate: 'Out of Date',
   uptodate: 'Up to Date',
   versionCheckDisabled: 'Version Check Disabled',
   runningDevelop:
-    'You are running the <code>develop</code> branch of Seerr, which is only recommended for those contributing to development or assisting with bleeding-edge testing.',
+    'You are running the <code>develop</code> branch of this repository, which is only recommended for development or bleeding-edge testing.',
 });
 
 const SettingsAbout = () => {
@@ -86,8 +86,8 @@ const SettingsAbout = () => {
                   <a
                     href={
                       data.version.startsWith('develop-')
-                        ? `https://github.com/seerr-team/seerr/compare/${status.commitTag}...develop`
-                        : 'https://github.com/seerr-team/seerr/releases'
+                        ? `${GITHUB_REPO_URL}/compare/${status.commitTag}...develop`
+                        : `${GITHUB_REPO_URL}/releases`
                     }
                     target="_blank"
                     rel="noopener noreferrer"
@@ -103,8 +103,8 @@ const SettingsAbout = () => {
                   <a
                     href={
                       data.version.startsWith('develop-')
-                        ? 'https://github.com/seerr-team/seerr/commits/develop'
-                        : 'https://github.com/seerr-team/seerr/releases'
+                        ? `${GITHUB_REPO_URL}/commits/develop`
+                        : `${GITHUB_REPO_URL}/releases`
                     }
                     target="_blank"
                     rel="noopener noreferrer"
@@ -122,8 +122,8 @@ const SettingsAbout = () => {
               <a
                 href={
                   data.version.startsWith('develop-')
-                    ? 'https://github.com/seerr-team/seerr/commits/develop'
-                    : 'https://github.com/seerr-team/seerr/releases'
+                    ? `${GITHUB_REPO_URL}/commits/develop`
+                    : `${GITHUB_REPO_URL}/releases`
                 }
                 target="_blank"
                 rel="noopener noreferrer"
@@ -157,46 +157,32 @@ const SettingsAbout = () => {
         <List title={intl.formatMessage(messages.gettingsupport)}>
           <List.Item title={intl.formatMessage(messages.documentation)}>
             <a
-              href="https://docs.seerr.dev"
+              href={`${GITHUB_REPO_URL}#readme`}
               target="_blank"
               rel="noreferrer"
               className="text-indigo-500 transition duration-300 hover:underline"
             >
-              https://docs.seerr.dev
+              {`${GITHUB_REPO_URL}#readme`}
             </a>
           </List.Item>
-          <List.Item title={intl.formatMessage(messages.githubdiscussions)}>
+          <List.Item title={intl.formatMessage(messages.githubissues)}>
             <a
-              href="https://github.com/seerr-team/seerr/discussions"
+              href={`${GITHUB_REPO_URL}/issues`}
               target="_blank"
               rel="noreferrer"
               className="text-indigo-500 transition duration-300 hover:underline"
             >
-              https://github.com/seerr-team/seerr/discussions
+              {`${GITHUB_REPO_URL}/issues`}
             </a>
           </List.Item>
-          <List.Item title="Discord">
+          <List.Item title={intl.formatMessage(messages.sourcecode)}>
             <a
-              href="https://discord.gg/seerr"
+              href={GITHUB_REPO_URL}
               target="_blank"
               rel="noreferrer"
               className="text-indigo-500 transition duration-300 hover:underline"
             >
-              https://discord.gg/seerr
-            </a>
-          </List.Item>
-        </List>
-      </div>
-      <div className="section">
-        <List title={intl.formatMessage(messages.supportseerr)}>
-          <List.Item title={intl.formatMessage(messages.contribute)}>
-            <a
-              href="https://opencollective.com/seerr"
-              target="_blank"
-              rel="noreferrer"
-              className="text-indigo-500 transition duration-300 hover:underline"
-            >
-              https://opencollective.com/seerr
+              {GITHUB_REPO_URL}
             </a>
           </List.Item>
         </List>

@@ -1,3 +1,4 @@
+import { GITHUB_REPO_SLUG } from '@server/constants/repository';
 import cacheManager from '@server/lib/cache';
 import logger from '@server/logger';
 import ExternalAPI from './externalapi';
@@ -83,7 +84,7 @@ class GithubAPI extends ExternalAPI {
   } = {}): Promise<GitHubRelease[]> {
     try {
       const data = await this.get<GitHubRelease[]>(
-        '/repos/seerr-team/seerr/releases',
+        `/repos/${GITHUB_REPO_SLUG}/releases`,
         {
           params: {
             per_page: take,
@@ -110,7 +111,7 @@ class GithubAPI extends ExternalAPI {
   } = {}): Promise<GithubCommit[]> {
     try {
       const data = await this.get<GithubCommit[]>(
-        '/repos/seerr-team/seerr/commits',
+        `/repos/${GITHUB_REPO_SLUG}/commits`,
         {
           params: {
             per_page: take,
