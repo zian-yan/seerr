@@ -56,12 +56,25 @@ The app listens on `http://localhost:5055`. On first launch the setup wizard ask
 Images built by GitHub Actions are published **only** to GitHub Container Registry:
 
 ```bash
-docker pull ghcr.io/OWNER/seerr:latest                      # replace OWNER with your GitHub user/org
-docker pull ghcr.io/OWNER/seerr:vX.Y.Z                      # release tags
+docker pull ghcr.io/zian-yan/seerr:latest      # newest build of develop
+docker pull ghcr.io/zian-yan/seerr:v1.0.0      # pinned release
 ```
 
-Nothing is pushed to Docker Hub. The workflow still authenticates against `dhi.io`
-(Docker Hardened Images) to pull build-time base images.
+Both compose files already reference the published image (no local build):
+
+```bash
+docker compose up -d                            # SQLite, state in the seerr-config volume
+docker compose -f compose.postgres.yaml up -d   # PostgreSQL
+```
+
+The container runs as uid/gid `1000`. If you prefer a bind mount over the named
+volume, make the host directory writable by that user first:
+
+```bash
+mkdir -p ./config && sudo chown -R 1000:1000 ./config
+```
+
+Nothing is pushed to Docker Hub and pulling needs no registry credentials.
 
 ### How "available" is determined
 

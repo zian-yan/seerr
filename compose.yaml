@@ -1,11 +1,22 @@
 services:
   seerr:
-    build:
-      context: .
-      dockerfile: Dockerfile.local
+    # Published by this repository's release workflow (linux/amd64 + linux/arm64).
+    # Pin a version for reproducible deployments, e.g. ghcr.io/zian-yan/seerr:v1.0.0
+    image: ghcr.io/zian-yan/seerr:latest
     ports:
-      - 5055:5055
+      - '5055:5055'
+    environment:
+      TZ: 'UTC'
+      LOG_LEVEL: 'info'
+      # CONFIG_DIRECTORY: '/app/config'
     volumes:
-      - .:/app:rw,cached
-      - /app/node_modules
-      - /app/.next
+      - seerr-config:/app/config
+    restart: unless-stopped
+    # The container runs as uid/gid 1000 (node). For a bind mount instead of the
+    # named volume above, make sure the host directory is writable by that user:
+    #   mkdir -p ./config && sudo chown -R 1000:1000 ./config
+    #   volumes:
+    #     - ./config:/app/config
+
+volumes:
+  seerr-config:
