@@ -74,6 +74,18 @@ volume, make the host directory writable by that user first:
 mkdir -p ./config && sudo chown -R 1000:1000 ./config
 ```
 
+If a volume was created by an image that did not ship `/app/config` (for example
+`error: EACCES: permission denied, mkdir '/app/config/logs'`), fix the ownership
+once and restart:
+
+```bash
+docker compose down
+VOL="$(docker volume ls --format '{{.Name}}' | grep seerr-config | head -n1)"
+docker run --rm -u 0 -v "$VOL":/app/config alpine:3 \
+  sh -c 'mkdir -p /app/config/logs /app/config/db && chown -R 1000:1000 /app/config'
+docker compose up -d
+```
+
 Nothing is pushed to Docker Hub and pulling needs no registry credentials.
 
 ### How "available" is determined

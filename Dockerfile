@@ -38,6 +38,12 @@ USER node:node
 WORKDIR /app
 
 COPY --chown=node:node --exclude=src --exclude=server . .
+
+# The config directory is excluded from the build context (.dockerignore), so
+# create it here with the runtime user's ownership. Otherwise Docker creates the
+# volume mount point as root and the app fails with EACCES on /app/config/logs.
+RUN mkdir -p /app/config/db /app/config/logs
+
 # @next/swc is only for next build and for next.config.ts
 # ts-node, @swc/core, and typescript are only needed for build-time type checking and compilation
 # ace-builds, country-flag-icons and @heroicons subfolders are large module files not needed for production
