@@ -127,27 +127,24 @@ class JellyfinScanner
 
       const { tmdbId, imdbId, metadata } = extracted;
 
-      const has4k = metadata.MediaSources?.some((MediaSource) => {
-        return MediaSource.MediaStreams.filter(
-          (MediaStream) => MediaStream.Type === 'Video'
-        ).some((MediaStream) => {
-          return (MediaStream.Width ?? 0) > 2000;
-        });
-      });
+      const videoStreams = (metadata.MediaSources ?? [])
+        .flatMap((mediaSource) => mediaSource.MediaStreams ?? [])
+        .filter((mediaStream) => mediaStream.Type === 'Video');
 
-      const hasOtherResolution = metadata.MediaSources?.some((MediaSource) => {
-        return MediaSource.MediaStreams.filter(
-          (MediaStream) => MediaStream.Type === 'Video'
-        ).some((MediaStream) => {
-          return (MediaStream.Width ?? 0) <= 2000;
-        });
-      });
+      // Missing stream details still mean the item is in the library, so treat
+      // it as standard resolution instead of skipping the item entirely.
+      const hasStandardResolution =
+        videoStreams.length === 0 ||
+        videoStreams.some((mediaStream) => (mediaStream.Width ?? 0) <= 2000);
+      const has4k = videoStreams.some(
+        (mediaStream) => (mediaStream.Width ?? 0) > 2000
+      );
 
       const mediaAddedAt = metadata.DateCreated
         ? new Date(metadata.DateCreated)
         : undefined;
 
-      if (hasOtherResolution || (!this.enable4kMovie && has4k)) {
+      if (hasStandardResolution || (!this.enable4kMovie && has4k)) {
         await this.processMovie(tmdbId, {
           is4k: false,
           mediaAddedAt,

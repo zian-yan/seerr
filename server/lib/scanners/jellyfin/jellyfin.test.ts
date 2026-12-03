@@ -2,6 +2,7 @@ import animeList from '@server/api/animelist';
 import type {
   JellyfinLibraryItem,
   JellyfinLibraryItemExtended,
+  JellyfinMediaSource,
 } from '@server/api/jellyfin';
 import JellyfinAPI from '@server/api/jellyfin';
 import TheMovieDb from '@server/api/themoviedb';
@@ -229,6 +230,30 @@ function fakeJellyfinEpisodes(count: number): JellyfinLibraryItem[] {
     LocationType: 'FileSystem' as const,
     MediaType: 'Video',
   }));
+}
+
+function fakeJellyfinMovieItem(id: string): JellyfinLibraryItem {
+  return {
+    Name: 'Test Movie',
+    Id: id,
+    Type: 'Movie',
+    HasSubtitles: false,
+    LocationType: 'FileSystem',
+    MediaType: 'Video',
+  };
+}
+
+function fakeJellyfinMovieMetadata(
+  id: string,
+  tmdbId: string,
+  mediaSources?: JellyfinMediaSource[]
+): JellyfinLibraryItemExtended {
+  return {
+    ...fakeJellyfinMovieItem(id),
+    ProviderIds: { Tmdb: tmdbId },
+    MediaSources: mediaSources,
+    DateCreated: '2024-01-01T00:00:00.000Z',
+  };
 }
 
 function configureJellyfinWithLibrary(
@@ -595,6 +620,116 @@ describe('Jellyfin Scanner', () => {
         MediaStatus.PARTIALLY_AVAILABLE,
         'Show should stay PARTIALLY_AVAILABLE when a DELETED season is missing from the metadata provider'
       );
+    });
+  });
+
+  describe('movie availability', () => {
+    const movieLibrary = [
+      {
+        id: 'test-library-id',
+        name: 'Movies',
+        enabled: true,
+        type: 'movie' as const,
+      },
+    ];
+
+    it('marks a movie available when the media server omits MediaSources', async () => {
+      configureJellyfinWithLibrary(movieLibrary);
+      const mediaRepository = getRepository(Media);
+
+      getLibraryContentsImpl = async (id) =>
+        id === 'test-library-id'
+          ? [fakeJellyfinMovieItem('jf-movie-no-sources')]
+          : [];
+      getItemDataImpl = async (id) =>
+        id === 'jf-movie-no-sources'
+          ? fakeJellyfinMovieMetadata(id, '7001')
+          : undefined;
+
+      await runWithMockTimers(() => jellyfinFullScanner.run());
+
+      const media = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 7001 },
+      });
+      assert.strictEqual(media.status, MediaStatus.AVAILABLE);
+      assert.strictEqual(media.jellyfinMediaId, 'jf-movie-no-sources');
+    });
+
+    it('marks a movie available when MediaSources contain no MediaStreams', async () => {
+      configureJellyfinWithLibrary(movieLibrary);
+      const mediaRepository = getRepository(Media);
+
+      getLibraryContentsImpl = async (id) =>
+        id === 'test-library-id'
+          ? [fakeJellyfinMovieItem('jf-movie-no-streams')]
+          : [];
+      getItemDataImpl = async (id) =>
+        id === 'jf-movie-no-streams'
+          ? fakeJellyfinMovieMetadata(id, '7002', [
+              {
+                Protocol: 'File',
+                Id: 'source-1',
+                Path: '/movies/test.mkv',
+                Type: 'Default',
+                VideoType: 'VideoFile',
+                MediaStreams: [],
+              },
+            ])
+          : undefined;
+
+      await runWithMockTimers(() => jellyfinFullScanner.run());
+
+      const media = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 7002 },
+      });
+      assert.strictEqual(media.status, MediaStatus.AVAILABLE);
+    });
+
+    it('updates an existing unknown movie to available', async () => {
+      configureJellyfinWithLibrary(movieLibrary);
+      const mediaRepository = getRepository(Media);
+
+      await mediaRepository.save(
+        new Media({
+          tmdbId: 7003,
+          mediaType: MediaType.MOVIE,
+          status: MediaStatus.UNKNOWN,
+        })
+      );
+
+      getLibraryContentsImpl = async (id) =>
+        id === 'test-library-id'
+          ? [fakeJellyfinMovieItem('jf-movie-existing')]
+          : [];
+      getItemDataImpl = async (id) =>
+        id === 'jf-movie-existing'
+          ? fakeJellyfinMovieMetadata(id, '7003', [
+              {
+                Protocol: 'File',
+                Id: 'source-1',
+                Path: '/movies/test.mkv',
+                Type: 'Default',
+                VideoType: 'VideoFile',
+                MediaStreams: [
+                  {
+                    Codec: 'h264',
+                    Type: 'Video',
+                    Width: 1920,
+                    Height: 1080,
+                    DisplayTitle: '1080p',
+                  },
+                ],
+              },
+            ])
+          : undefined;
+
+      await runWithMockTimers(() => jellyfinFullScanner.run());
+
+      const media = await mediaRepository.findOneOrFail({
+        where: { tmdbId: 7003 },
+      });
+      assert.strictEqual(media.status, MediaStatus.AVAILABLE);
+      assert.strictEqual(media.jellyfinMediaId, 'jf-movie-existing');
     });
   });
 });
