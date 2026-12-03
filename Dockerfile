@@ -31,7 +31,7 @@ ARG COMMIT_TAG
 ENV NODE_ENV=production
 ENV COMMIT_TAG=${COMMIT_TAG}
 
-RUN apk add --no-cache tzdata && chown node:node /app
+RUN apk add --no-cache tzdata && mkdir -p /app && chown node:node /app
 
 USER node:node
 
